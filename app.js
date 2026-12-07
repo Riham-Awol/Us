@@ -25,17 +25,126 @@
     } catch (_) { /* ignore */ }
     return blank();
   }
+  // Local copy: the only store when the page runs on its own (e.g. GitHub
+  // Pages), and a quick-start cache when the shared database is connected.
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(data)); }
-    catch (e) { toast("Storage is full — try removing some photos."); throw e; }
+    try { localStorage.setItem(KEY, JSON.stringify(data)); return true; }
+    catch (_) { if (!db) toast("This browser's storage is full — try removing some photos."); return false; }
   }
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const now = () => Date.now();
+  // "Which person is this device" stays on this device only.
+  const ME_KEY = "us-me";
+  const getMe = () => { try { return localStorage.getItem(ME_KEY) || data.settings.me || "A"; } catch (_) { return "A"; } };
+  const setMe = (v) => { try { localStorage.setItem(ME_KEY, v); } catch (_) { /* ignore */ } };
 
-  function removeItem(listName, id) {
-    data[listName] = data[listName].filter((x) => x.id !== id);
+  // ---------- Shared database ----------
+  // When hosted with the db capability, every item lives in the shared
+  // database so both partners see changes live: plans/<id>, notes/<id>,
+  // bucket/<id>, memories/<id>, us/settings, mood/A and mood/B.
+  const LISTS = ["plans", "notes", "bucket", "memories"];
+  let db = null, assets = null, dbReadOnly = false, autoSettings = false;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+
+  function dbFail(e) {
+    const code = e && e.code;
+    if (code === "quota_exceeded") toast("The shared database is full — delete some old items or photos.");
+    else if (code === "invalid_argument" && !dbReadOnly) { dbReadOnly = true; toast("You can view but not edit — ask your partner to share as Contributor."); }
+    else toast("Couldn't save to the cloud — check your connection.");
+    setSync("error");
+  }
+  async function writeDoc(path, body) {
+    if (!db) return save();
+    try { await db.doc(path).set(plain(body)); setSync("ok"); return true; }
+    catch (e) {
+      if (e && e.code === "unavailable") {
+        await new Promise((r) => setTimeout(r, 400 + Math.random() * 800));
+        try { await db.doc(path).set(plain(body)); setSync("ok"); return true; } catch (e2) { dbFail(e2); return false; }
+      }
+      dbFail(e); return false;
+    }
+  }
+  async function putItem(list, item) {
+    item.u = now();
+    save();
+    return writeDoc(`${list}/${item.id}`, item);
+  }
+  async function removeItem(list, id) {
+    data[list] = data[list].filter((x) => x.id !== id);
     data.deleted[id] = now();
     save();
+    if (db) { try { await db.doc(`${list}/${id}`).delete(); } catch (e) { dbFail(e); } }
+  }
+  const putSettings = () => { data.settings.u = now(); save(); return writeDoc("us/settings", data.settings); };
+  const putMood = (p) => { save(); return writeDoc("mood/" + p, data.mood[p] || {}); };
+
+  function setSync(state) {
+    const el = $("#syncBadge"), info = $("#syncInfo");
+    const map = {
+      local: ["📱 This device", "Saved in this browser only. Open the shared page on claude.ai to sync with your partner automatically."],
+      connecting: ["⏳ Connecting…", "Connecting to your shared database…"],
+      ok: ["☁️ Synced", "Everything saves to your shared database and shows up live on your partner's device."],
+      slow: ["⚠️ Offline?", "Can't reach the shared database right now — showing what was saved last. Changes will sync when you're back online."],
+      error: ["⚠️ Not saved", "The last change didn't reach the shared database. Check your connection and try again."],
+    };
+    const [label, text] = map[state] || map.local;
+    if (el) { el.textContent = label; el.dataset.state = state; el.title = text; }
+    if (info) info.textContent = text;
+  }
+
+  async function connectDb() {
+    if (!window.claude || typeof window.claude.use !== "function") { setSync("local"); return; }
+    setSync("connecting");
+    try { db = await window.claude.use("db"); } catch (_) { db = null; }
+    try { assets = await window.claude.use("assets"); } catch (_) { assets = null; }
+    if (!db) { setSync("local"); return; }
+    $$(".local-only").forEach((el) => (el.hidden = true));
+
+    // First time on the shared database: move anything saved in this browser up.
+    try {
+      const [s0, ...lists] = await Promise.all([db.doc("us/settings").get(), ...LISTS.map((l) => db.collection(l).limit(1).get())]);
+      const remoteEmpty = !s0.exists && lists.every((q) => q.empty);
+      const localHas = LISTS.some((l) => data[l].length) || data.settings.nameA;
+      if (remoteEmpty && localHas) {
+        if (data.settings.nameA) await writeDoc("us/settings", data.settings);
+        for (const l of LISTS) for (const it of data[l]) await writeDoc(`${l}/${it.id}`, it);
+        for (const p of ["A", "B"]) if (data.mood[p]) await writeDoc("mood/" + p, data.mood[p]);
+        toast("Moved your saved data to the shared database ☁️");
+      }
+    } catch (_) { /* subscriptions below report problems */ }
+
+    const timer = setTimeout(() => setSync("slow"), 10000);
+    const live = (meta) => { if (!meta.fromCache) { clearTimeout(timer); setSync("ok"); } };
+    const onErr = (e) => { clearTimeout(timer); if (e && e.code !== "revoked") dbFail(e); else setSync("slow"); };
+
+    LISTS.forEach((l) => db.collection(l).onSnapshot((snap) => {
+      data[l] = snap.docs.map((d) => Object.assign({}, d.data(), { id: d.id }));
+      live(snap.metadata); save(); renderAll();
+    }, onErr));
+    db.doc("us/settings").onSnapshot((d) => {
+      if (d.exists) data.settings = Object.assign(blank().settings, d.data());
+      // Partner already set things up: skip the first-run settings screen.
+      if (autoSettings && data.settings.nameA) { autoSettings = false; showTab("home"); }
+      live(d.metadata); save(); renderAll();
+    }, onErr);
+    ["A", "B"].forEach((p) => db.doc("mood/" + p).onSnapshot((d) => {
+      data.mood[p] = d.exists ? d.data() : null;
+      live(d.metadata); save(); renderMood();
+    }, onErr));
+  }
+
+  // Page-made confirm dialog (browser confirm() is blocked on hosted pages).
+  function ask(message, yes = "OK") {
+    return new Promise((resolve) => {
+      const m = $("#modal");
+      $("#modalMsg").textContent = message;
+      $("#modalYes").textContent = yes;
+      m.hidden = false; $("#modalYes").focus();
+      const done = (v) => { m.hidden = true; $("#modalYes").onclick = $("#modalNo").onclick = m.onkeydown = null; resolve(v); };
+      $("#modalYes").onclick = () => done(true);
+      $("#modalNo").onclick = () => done(false);
+      m.onkeydown = (e) => { if (e.key === "Escape") done(false); };
+    });
   }
 
   // ---------- Cities ----------
@@ -138,7 +247,7 @@
   function showTab(name) {
     $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     $$(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === name));
-    history.replaceState(null, "", "#" + name);
+    try { history.replaceState(null, "", "#" + (name === "settings" ? "setup" : name)); } catch (_) { /* sandboxed */ }
     window.scrollTo({ top: 0 });
   }
   $("#tabs").addEventListener("click", (e) => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
@@ -191,7 +300,7 @@
       return;
     }
     $("#countdownBig").textContent = humanDuration(next.start - t);
-    $("#countdownLabel").textContent = `until ${next.title} · ${dateTimeIn(tzOf(data.settings.me), new Date(next.start))}`;
+    $("#countdownLabel").textContent = `until ${next.title} · ${dateTimeIn(tzOf(getMe()), new Date(next.start))}`;
     const prev = [...vs].reverse().find((v) => (v.end || v.start) <= t);
     const from = prev ? prev.end || prev.start : next.created || t;
     const pct = next.start > from ? ((t - from) / (next.start - from)) * 100 : 0;
@@ -252,7 +361,7 @@
   function renderMood() {
     $$(".mood-person").forEach((el) => {
       const p = el.dataset.person, m = data.mood[p];
-      $(".who", el).textContent = nameOf(p) + (data.settings.me === p ? " (you)" : "");
+      $(".who", el).textContent = nameOf(p) + (getMe() === p ? " (you)" : "");
       $(".mood-picker", el).innerHTML = MOODS.map((e) => `<button type="button" class="${m && m.emoji === e ? "active" : ""}" data-emoji="${e}">${e}</button>`).join("");
       const note = $(".mood-note", el);
       if (document.activeElement !== note) note.value = m?.note || "";
@@ -263,13 +372,13 @@
     const btn = e.target.closest("[data-emoji]"); if (!btn) return;
     const p = btn.closest(".mood-person").dataset.person;
     data.mood[p] = { ...(data.mood[p] || {}), emoji: btn.dataset.emoji, at: now() };
-    save(); renderMood();
+    renderMood(); putMood(p);
   });
   $(".mood-people").addEventListener("change", (e) => {
     if (!e.target.classList.contains("mood-note")) return;
     const p = e.target.closest(".mood-person").dataset.person;
     data.mood[p] = { ...(data.mood[p] || {}), note: e.target.value.trim(), at: now() };
-    save(); renderMood();
+    renderMood(); putMood(p);
   });
 
   const TYPE_ICON = { visit: "✈️", call: "📞", date: "🍿", other: "📌" };
@@ -290,12 +399,14 @@
     e.preventDefault();
     const f = e.target, start = new Date(f.start.value).getTime(), end = f.end.value ? new Date(f.end.value).getTime() : null;
     if (end && end < start) { toast("End must be after start"); return; }
-    data.plans.push({ id: uid(), title: f.title.value.trim(), type: f.type.value, start, end, note: f.note.value.trim(), created: now(), u: now() });
-    save(); f.reset(); renderAll(); toast("Added to your calendar 💕");
+    const item = { id: uid(), title: f.title.value.trim(), type: f.type.value, start, end, note: f.note.value.trim(), created: now() };
+    data.plans.push(item);
+    f.reset(); renderAll(); toast("Added to your calendar 💕");
+    putItem("plans", item);
   });
-  $("#planList").addEventListener("click", (e) => {
+  $("#planList").addEventListener("click", async (e) => {
     const id = e.target.closest("[data-del]")?.dataset.del;
-    if (id && confirm("Delete this plan?")) { removeItem("plans", id); renderAll(); }
+    if (id && await ask("Delete this plan?", "Delete")) { removeItem("plans", id); renderAll(); }
   });
   function renderPlans() {
     const sorted = [...data.plans].sort((a, b) => a.start - b.start);
@@ -328,20 +439,22 @@
     e.preventDefault();
     const f = e.target, kind = f.kind.value;
     if (kind === "openwhen" && !f.openwhen.value.trim()) { toast("Finish the “open when…” line"); return; }
-    data.notes.unshift({ id: uid(), from: f.from.value, kind, openwhen: f.openwhen.value.trim(), body: f.body.value.trim(), created: now(), opened: false, u: now() });
-    save(); f.body.value = ""; f.openwhen.value = ""; renderNotes(); toast(kind === "openwhen" ? "Letter sealed ✉️" : "Note left 💌");
+    const item = { id: uid(), from: f.from.value, kind, openwhen: f.openwhen.value.trim(), body: f.body.value.trim(), created: now(), opened: false };
+    data.notes.unshift(item);
+    putItem("notes", item);
+    f.body.value = ""; f.openwhen.value = ""; renderNotes(); toast(kind === "openwhen" ? "Letter sealed ✉️" : "Note left 💌");
   });
-  $("#noteList").addEventListener("click", (e) => {
+  $("#noteList").addEventListener("click", async (e) => {
     const del = e.target.closest("[data-del]");
-    if (del) { e.stopPropagation(); if (confirm("Delete this note?")) { removeItem("notes", del.dataset.del); renderNotes(); } return; }
+    if (del) { e.stopPropagation(); if (await ask("Delete this note?", "Delete")) { removeItem("notes", del.dataset.del); renderNotes(); } return; }
     const sealed = e.target.closest(".note.sealed");
     if (sealed) {
       const n = data.notes.find((x) => x.id === sealed.dataset.id);
-      if (n && confirm(`Open this letter?\n\nOnly open it when ${n.openwhen}`)) { n.opened = true; n.u = now(); save(); renderNotes(); }
+      if (n && await ask(`Open this letter? Only open it when ${n.openwhen}.`, "Open it")) { n.opened = true; renderNotes(); putItem("notes", n); }
     }
   });
   function renderNotes() {
-    const sel = noteForm.from, cur = sel.value || data.settings.me;
+    const sel = noteForm.from, cur = sel.value || getMe();
     sel.innerHTML = ["A", "B"].map((p) => `<option value="${p}">From ${esc(nameOf(p))}</option>`).join("");
     sel.value = cur;
     syncNoteKind();
@@ -362,12 +475,14 @@
   $("#bucketForm").addEventListener("submit", (e) => {
     e.preventDefault();
     const f = e.target;
-    data.bucket.push({ id: uid(), text: f.text.value.trim(), when: f.when.value, done: false, u: now() });
-    save(); f.text.value = ""; renderBucket();
+    const item = { id: uid(), text: f.text.value.trim(), when: f.when.value, done: false };
+    data.bucket.push(item);
+    putItem("bucket", item);
+    f.text.value = ""; renderBucket();
   });
   $(".bucket-cols").addEventListener("change", (e) => {
     const id = e.target.dataset.id, item = data.bucket.find((b) => b.id === id);
-    if (item) { item.done = e.target.checked; item.u = now(); save(); renderBucket(); if (item.done) toast("Checked off! 🎉"); }
+    if (item) { item.done = e.target.checked; renderBucket(); putItem("bucket", item); if (item.done) toast("Checked off! 🎉"); }
   });
   $(".bucket-cols").addEventListener("click", (e) => {
     const id = e.target.closest("[data-del]")?.dataset.del;
@@ -454,7 +569,7 @@
   }
 
   // ---------- Memories ----------
-  function resizeImage(file, max = 1000) {
+  function resizeImage(file, max = 1000, quality = 0.8, asBlob = false) {
     return new Promise((resolve, reject) => {
       const img = new Image(), url = URL.createObjectURL(file);
       img.onload = () => {
@@ -463,7 +578,8 @@
         c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
         URL.revokeObjectURL(url);
-        resolve(c.toDataURL("image/jpeg", 0.8));
+        if (asBlob) c.toBlob((b) => (b ? resolve(b) : reject(new Error("encode"))), "image/jpeg", quality);
+        else resolve(c.toDataURL("image/jpeg", quality));
       };
       img.onerror = reject;
       img.src = url;
@@ -472,22 +588,40 @@
   $("#memoryForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target;
-    let photo = null;
-    if (f.photo.files[0]) {
-      try { photo = await resizeImage(f.photo.files[0]); } catch (_) { toast("Couldn't read that photo"); return; }
+    const btn = f.querySelector("button[type=submit]");
+    let photo = null, photoId = null;
+    const file = f.photo.files[0];
+    if (file) {
+      btn.disabled = true; btn.textContent = "Saving…";
+      try {
+        if (db && assets) {
+          // Full photo goes to the artifact's file storage; the row keeps a pointer.
+          const up = await assets.upload(await resizeImage(file, 1600, 0.85, true));
+          photoId = up.id; photo = "/_blob/" + up.id;
+        } else {
+          // No file storage: keep a small copy inside the item (DB docs cap at 256 KB).
+          photo = await resizeImage(file, 1000, 0.8);
+          if (db && photo.length > 200000) photo = await resizeImage(file, 700, 0.7);
+        }
+      } catch (_) { toast("Couldn't save that photo"); btn.disabled = false; btn.textContent = "Save memory"; return; }
+      btn.disabled = false; btn.textContent = "Save memory";
     }
-    const m = { id: uid(), title: f.title.value.trim(), date: f.date.value, text: f.text.value.trim(), photo, u: now() };
+    const m = { id: uid(), title: f.title.value.trim(), date: f.date.value, text: f.text.value.trim(), photo, photoId };
     data.memories.push(m);
-    try { save(); } catch (_) { data.memories.pop(); return; }
+    if (!(await putItem("memories", m)) && !db) { data.memories.pop(); return; }
     f.reset(); renderMemories(); toast("Memory saved 📸");
   });
-  $("#memoryList").addEventListener("click", (e) => {
+  $("#memoryList").addEventListener("click", async (e) => {
     const id = e.target.closest("[data-del]")?.dataset.del;
-    if (id && confirm("Delete this memory?")) { removeItem("memories", id); renderMemories(); }
+    if (!id || !(await ask("Delete this memory?", "Delete"))) return;
+    const m = data.memories.find((x) => x.id === id);
+    removeItem("memories", id); renderMemories();
+    if (m && m.photoId && assets) { try { await assets.delete(m.photoId); } catch (_) { /* may be your partner's upload */ } }
   });
+  const safeImg = (u) => typeof u === "string" && (/^data:image\/(jpeg|png|webp|gif);base64,/.test(u) || /^\/_blob\/[\w.-]+$/.test(u));
   function renderMemories() {
     const ms = [...data.memories].sort((a, b) => b.date.localeCompare(a.date));
-    $("#memoryList").innerHTML = ms.length ? ms.map((m) => `<div class="memory"><div class="actions"><button class="icon-btn" data-del="${m.id}" title="Delete">✕</button></div><div class="date">${new Date(m.date + "T00:00").toLocaleDateString([], { dateStyle: "long" })}</div><h2>${esc(m.title)}</h2>${m.photo ? `<img src="${m.photo}" alt="${esc(m.title)}" />` : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}</div>`).join("")
+    $("#memoryList").innerHTML = ms.length ? ms.map((m) => `<div class="memory"><div class="actions"><button class="icon-btn" data-del="${m.id}" title="Delete">✕</button></div><div class="date">${new Date(m.date + "T00:00").toLocaleDateString([], { dateStyle: "long" })}</div><h2>${esc(m.title)}</h2>${safeImg(m.photo) ? `<img src="${esc(m.photo)}" alt="${esc(m.title)}" loading="lazy" />` : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}</div>`).join("")
       : `<p class="empty">Your story starts here — add your first memory.</p>`;
   }
 
@@ -506,16 +640,19 @@
     }));
   })();
   function fillSettings() {
+    if (sf.contains(document.activeElement)) return; // don't clobber typing when a live update arrives
     const s = data.settings;
-    Object.keys(s).forEach((k) => { if (sf[k] && k !== "u") sf[k].value = s[k] || (k.startsWith("tz") ? localTZ : sf[k].value); });
+    Object.keys(s).forEach((k) => { if (sf[k] && k !== "u" && k !== "me") sf[k].value = s[k] || (k.startsWith("tz") ? localTZ : sf[k].value); });
+    sf.me.value = getMe();
     sf.me.options[0].textContent = s.nameA || "Person 1";
     sf.me.options[1].textContent = s.nameB || "Person 2";
   }
   sf.addEventListener("submit", (e) => {
     e.preventDefault();
-    Object.keys(data.settings).forEach((k) => { if (sf[k] && k !== "u") data.settings[k] = sf[k].value.trim(); });
-    data.settings.u = now();
-    save(); renderAll(); toast("Saved ♥");
+    Object.keys(data.settings).forEach((k) => { if (sf[k] && k !== "u" && k !== "me") data.settings[k] = sf[k].value.trim(); });
+    setMe(sf.me.value);
+    renderAll(); toast("Saved ♥");
+    putSettings();
   });
 
   $("#exportBtn").addEventListener("click", () => {
@@ -531,7 +668,13 @@
     try {
       const inc = JSON.parse(await file.text());
       merge(inc);
-      save(); renderAll(); toast("Merged your partner's updates 💞");
+      save(); renderAll();
+      if (db) {
+        await writeDoc("us/settings", data.settings);
+        for (const l of LISTS) for (const it of data[l]) await writeDoc(`${l}/${it.id}`, it);
+        for (const id of Object.keys(data.deleted)) for (const l of LISTS) { try { await db.doc(`${l}/${id}`).delete(); } catch (_) { /* ignore */ } }
+      }
+      toast("Backup merged 💞");
     } catch (_) { toast("That file doesn't look like an Us backup"); }
     e.target.value = "";
   });
@@ -545,14 +688,26 @@
     });
     ["A", "B"].forEach((p) => { const a = data.mood[p], b = inc.mood?.[p]; if (b && (!a || (b.at || 0) > (a.at || 0))) data.mood[p] = b; });
     if (inc.settings && (inc.settings.u || 0) > (data.settings.u || 0)) {
-      const me = data.settings.me; // keep "this device" choice local
-      data.settings = Object.assign(blank().settings, inc.settings, { me });
+      data.settings = Object.assign(blank().settings, inc.settings);
     }
   }
-  $("#resetBtn").addEventListener("click", () => {
-    if (confirm("Erase all data on this device? Export a backup first if you want to keep it.")) {
-      localStorage.removeItem(KEY); data = blank(); renderAll(); toast("All cleared");
+  $("#copyBtn").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(JSON.stringify(data)); toast("Backup copied — paste it into a note to keep it safe"); }
+    catch (_) { toast("Copy isn't allowed here — try Export instead"); }
+  });
+  $("#resetBtn").addEventListener("click", async () => {
+    const msg = db
+      ? "Erase EVERYTHING for both of you — plans, notes, memories and settings? This can't be undone."
+      : "Erase all data on this device? Export a backup first if you want to keep it.";
+    if (!(await ask(msg, "Erase"))) return;
+    if (db) {
+      try {
+        for (const l of LISTS) for (const it of [...data[l]]) await db.doc(`${l}/${it.id}`).delete();
+        for (const p of ["us/settings", "mood/A", "mood/B"]) await db.doc(p).delete();
+      } catch (e) { dbFail(e); }
     }
+    try { localStorage.removeItem(KEY); } catch (_) { /* ignore */ }
+    data = blank(); renderAll(); toast("All cleared");
   });
 
   // ---------- Boot ----------
@@ -562,10 +717,12 @@
     renderMemories(); renderQotd();
   }
   renderAll();
-  const initial = location.hash.slice(1);
+  let initial = location.hash.slice(1);
+  if (initial === "setup") initial = "settings";
   if (initial && $("#" + CSS.escape(initial) + ".tab-panel")) showTab(initial);
-  else if (!data.settings.nameA) showTab("settings");
+  else if (!data.settings.nameA) { showTab("settings"); autoSettings = true; }
 
+  connectDb();
   setInterval(() => { renderClocks(); renderCountdown(); }, 1000);
   setInterval(() => { renderCallWindows(); renderStats(); renderUpcoming(); }, 60000);
 })();

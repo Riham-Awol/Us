@@ -11,6 +11,7 @@
     <div class="brand">
       <span class="heart">♥</span>
       <span id="brandNames">Us</span>
+      <span id="syncBadge" class="sync" data-state="local">📱 This device</span>
     </div>
     <nav class="tabs" id="tabs">
       <button data-tab="home" class="active">Home</button>
@@ -231,10 +232,12 @@
       <datalist id="cityList"></datalist>
 
       <div class="card">
-        <h2>Share between your devices</h2>
-        <p class="muted small">Everything is stored privately in this browser. To sync with your partner, export a backup and send it to them — they import it on their side (it merges, so nothing gets lost).</p>
+        <h2>Where your data is saved</h2>
+        <p class="small" id="syncInfo">Saved in this browser only.</p>
+        <p class="muted small local-only">Not on the shared page? You can still swap a backup file with your partner — importing merges, so nothing gets lost.</p>
         <div class="form-row">
-          <button id="exportBtn" class="primary">Export backup</button>
+          <button id="exportBtn" class="primary local-only">Export backup</button>
+          <button id="copyBtn" class="ghost">Copy backup</button>
           <label class="ghost file-btn">Import backup<input id="importFile" type="file" accept="application/json" hidden /></label>
           <button id="resetBtn" class="danger">Erase everything</button>
         </div>
@@ -242,6 +245,15 @@
     </section>
   </main>
 
+  <div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalMsg">
+    <div class="modal-box">
+      <p id="modalMsg"></p>
+      <div class="modal-actions">
+        <button id="modalNo" class="ghost" type="button">Cancel</button>
+        <button id="modalYes" class="primary" type="button">OK</button>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="toast"></div>
   <script src="app.js"></script>
 </body>

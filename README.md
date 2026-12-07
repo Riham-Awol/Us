@@ -16,11 +16,23 @@ just open `index.html` in a browser (or host the folder on GitHub Pages / Netlif
 - **Virtual date ideas** – a generator by mood (cozy, playful, deep talk, creative, food) that can go straight onto the calendar, plus a shared question of the day.
 - **Memories timeline** – photos and moments, auto-resized to save space.
 
-## Sharing between your two devices
+## Where the data is saved
 
-Everything is saved in your browser (`localStorage`). To sync, go to **Settings → Export backup**,
-send the file to your partner, and they **Import** it. Imports *merge*, so nothing is overwritten
-and deletes carry over.
+**Shared database (recommended).** The site is published as a Claude artifact with a built-in
+database. Everything you add — plans, notes, bucket list, check-ins, memories and settings —
+is saved there and shows up live on your partner's device. Photos go to the artifact's file
+storage. To use it together, open the artifact on claude.ai, choose **Share**, and invite your
+partner as a **Contributor** (or Editor) so they can add things too.
+
+Database layout: `plans/<id>`, `notes/<id>`, `bucket/<id>`, `memories/<id>`, `us/settings`,
+`mood/A`, `mood/B`. Which person a device belongs to is remembered on that device only.
+
+The first time a browser connects to the shared database, anything it already had saved
+locally is moved up automatically (only if the database is still empty).
+
+**Standalone.** Opened directly (from a file, GitHub Pages, etc.) the site saves to the
+browser's `localStorage` instead, and you can swap backups with **Settings → Export / Import**
+(imports merge, and deletes carry over).
 
 ## Files
 
