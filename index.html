@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Us — Together, Apart</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="heart">♥</span>
+      <span id="brandNames">Us</span>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="home" class="active">Home</button>
+      <button data-tab="plans">Plans</button>
+      <button data-tab="notes">Notes</button>
+      <button data-tab="bucket">Bucket List</button>
+      <button data-tab="dates">Date Ideas</button>
+      <button data-tab="memories">Memories</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section id="home" class="tab-panel active">
+      <div class="hero">
+        <h1 id="heroTitle">Together, apart</h1>
+        <p id="heroSub" class="muted">Set your names and cities in Settings to get started.</p>
+      </div>
+
+      <div class="grid">
+        <div class="card clocks">
+          <h2>Right now</h2>
+          <div class="clock-row">
+            <div class="clock" id="clockA">
+              <div class="who"></div><div class="time"></div><div class="meta"></div>
+            </div>
+            <div class="clock-divider">♥</div>
+            <div class="clock" id="clockB">
+              <div class="who"></div><div class="time"></div><div class="meta"></div>
+            </div>
+          </div>
+          <p class="muted small" id="tzDiff"></p>
+        </div>
+
+        <div class="card countdown">
+          <h2>Next time we're together</h2>
+          <div id="countdownBig" class="big">—</div>
+          <p id="countdownLabel" class="muted"></p>
+          <div class="progress"><div id="countdownBar"></div></div>
+        </div>
+
+        <div class="card">
+          <h2>Best times to talk</h2>
+          <p class="muted small">Overlapping awake hours, coming up next.</p>
+          <ul id="callWindows" class="windows"></ul>
+          <div id="callNow" class="pill"></div>
+        </div>
+
+        <div class="card stats">
+          <h2>Our numbers</h2>
+          <div class="stat"><span id="statDays">—</span><label>days together</label></div>
+          <div class="stat"><span id="statDistance">—</span><label>apart</label></div>
+          <div class="stat"><span id="statVisits">0</span><label>visits planned</label></div>
+          <div class="stat"><span id="statAnniv">—</span><label>to our anniversary</label></div>
+        </div>
+
+        <div class="card mood">
+          <h2>Today's check-in</h2>
+          <p class="muted small">How are you feeling? Leave a quick status for your person.</p>
+          <div class="mood-people">
+            <div class="mood-person" data-person="A">
+              <div class="who"></div>
+              <div class="mood-picker"></div>
+              <input type="text" class="mood-note" placeholder="Add a note…" maxlength="120" />
+              <div class="mood-updated muted small"></div>
+            </div>
+            <div class="mood-person" data-person="B">
+              <div class="who"></div>
+              <div class="mood-picker"></div>
+              <input type="text" class="mood-note" placeholder="Add a note…" maxlength="120" />
+              <div class="mood-updated muted small"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Coming up</h2>
+          <ul id="upcomingList" class="list"></ul>
+          <button class="link" data-goto="plans">See all plans →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLANS -->
+    <section id="plans" class="tab-panel">
+      <h1>Plans &amp; calendar</h1>
+      <p class="muted">Visits, call dates, virtual dates and anything else you want on the shared calendar.</p>
+      <form id="planForm" class="card form-row">
+        <input name="title" placeholder="What's happening?" required />
+        <select name="type">
+          <option value="visit">✈️ Visit</option>
+          <option value="call">📞 Call</option>
+          <option value="date">🍿 Virtual date</option>
+          <option value="other">📌 Other</option>
+        </select>
+        <input name="start" type="datetime-local" required />
+        <input name="end" type="datetime-local" title="End (optional, for visits)" />
+        <input name="note" placeholder="Notes (flight #, link, etc.)" />
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <p class="muted small">Times are entered in <strong>your</strong> local time and shown in both time zones.</p>
+      <div id="calendar" class="card"></div>
+      <h2>All plans</h2>
+      <ul id="planList" class="list big-list"></ul>
+    </section>
+
+    <!-- NOTES -->
+    <section id="notes" class="tab-panel">
+      <h1>Love notes</h1>
+      <p class="muted">Leave little notes for each other — or write “open when…” letters to be opened at the right moment.</p>
+      <form id="noteForm" class="card">
+        <div class="form-row">
+          <select name="from"></select>
+          <select name="kind">
+            <option value="note">💌 Note</option>
+            <option value="openwhen">✉️ Open when…</option>
+          </select>
+          <input name="openwhen" placeholder="…you miss me / can't sleep / had a bad day" />
+        </div>
+        <textarea name="body" rows="3" placeholder="Write something sweet…" required></textarea>
+        <button type="submit" class="primary">Leave note</button>
+      </form>
+      <div id="noteList" class="notes-grid"></div>
+    </section>
+
+    <!-- BUCKET -->
+    <section id="bucket" class="tab-panel">
+      <h1>Our bucket list</h1>
+      <p class="muted">Things to do the next time you're in the same place — and someday.</p>
+      <form id="bucketForm" class="card form-row">
+        <input name="text" placeholder="Add something we'll do together…" required />
+        <select name="when">
+          <option value="next">Next visit</option>
+          <option value="someday">Someday</option>
+          <option value="online">Online, from afar</option>
+        </select>
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div class="bucket-cols">
+        <div><h2>Next visit</h2><ul id="bucket-next" class="list checklist"></ul></div>
+        <div><h2>Online, from afar</h2><ul id="bucket-online" class="list checklist"></ul></div>
+        <div><h2>Someday</h2><ul id="bucket-someday" class="list checklist"></ul></div>
+      </div>
+    </section>
+
+    <!-- DATE IDEAS -->
+    <section id="dates" class="tab-panel">
+      <h1>Virtual date ideas</h1>
+      <p class="muted">Stuck in a video-call rut? Spin for something new, then schedule it.</p>
+      <div class="card idea-card">
+        <div class="filters" id="ideaFilters">
+          <button data-cat="all" class="chip active">All</button>
+          <button data-cat="cozy" class="chip">Cozy</button>
+          <button data-cat="fun" class="chip">Playful</button>
+          <button data-cat="deep" class="chip">Deep talk</button>
+          <button data-cat="creative" class="chip">Creative</button>
+          <button data-cat="food" class="chip">Food</button>
+        </div>
+        <div id="ideaText" class="idea">Press the button for an idea ✨</div>
+        <div class="idea-actions">
+          <button id="ideaSpin" class="primary">Give us an idea</button>
+          <button id="ideaSchedule" class="ghost" disabled>Schedule it</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Question of the day</h2>
+        <p class="muted small">Same question for both of you today — compare answers on your next call.</p>
+        <div id="qotd" class="idea small-idea"></div>
+      </div>
+    </section>
+
+    <!-- MEMORIES -->
+    <section id="memories" class="tab-panel">
+      <h1>Memories</h1>
+      <p class="muted">A timeline of your favourite moments, near and far.</p>
+      <form id="memoryForm" class="card form-row">
+        <input name="title" placeholder="What happened?" required />
+        <input name="date" type="date" required />
+        <input name="photo" type="file" accept="image/*" />
+        <input name="text" placeholder="A few words about it" />
+        <button type="submit" class="primary">Save memory</button>
+      </form>
+      <div id="memoryList" class="timeline"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="settings" class="tab-panel">
+      <h1>Settings</h1>
+      <form id="settingsForm" class="card settings-grid">
+        <fieldset>
+          <legend>Person 1</legend>
+          <label>Name <input name="nameA" required /></label>
+          <label>City <input name="cityA" list="cityList" placeholder="Start typing…" /></label>
+          <label>Time zone <select name="tzA" class="tz-select"></select></label>
+          <label>Awake from <input name="wakeA" type="time" value="08:00" /></label>
+          <label>Bedtime <input name="sleepA" type="time" value="23:00" /></label>
+        </fieldset>
+        <fieldset>
+          <legend>Person 2</legend>
+          <label>Name <input name="nameB" required /></label>
+          <label>City <input name="cityB" list="cityList" placeholder="Start typing…" /></label>
+          <label>Time zone <select name="tzB" class="tz-select"></select></label>
+          <label>Awake from <input name="wakeB" type="time" value="08:00" /></label>
+          <label>Bedtime <input name="sleepB" type="time" value="23:00" /></label>
+        </fieldset>
+        <fieldset>
+          <legend>Us</legend>
+          <label>Together since <input name="since" type="date" /></label>
+          <label>This device belongs to
+            <select name="me"><option value="A">Person 1</option><option value="B">Person 2</option></select>
+          </label>
+        </fieldset>
+        <div class="settings-actions">
+          <button type="submit" class="primary">Save settings</button>
+        </div>
+      </form>
+      <datalist id="cityList"></datalist>
+
+      <div class="card">
+        <h2>Share between your devices</h2>
+        <p class="muted small">Everything is stored privately in this browser. To sync with your partner, export a backup and send it to them — they import it on their side (it merges, so nothing gets lost).</p>
+        <div class="form-row">
+          <button id="exportBtn" class="primary">Export backup</button>
+          <label class="ghost file-btn">Import backup<input id="importFile" type="file" accept="application/json" hidden /></label>
+          <button id="resetBtn" class="danger">Erase everything</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

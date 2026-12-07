@@ -1,0 +1,571 @@
+/* Us — a little website for long-distance couples.
+ * Everything is stored in this browser (localStorage). Use Export/Import
+ * in Settings to share with your partner's device. */
+(() => {
+  "use strict";
+
+  // ---------- Data ----------
+  const KEY = "us-data-v1";
+  const blank = () => ({
+    settings: {
+      nameA: "", cityA: "", tzA: "", wakeA: "08:00", sleepA: "23:00",
+      nameB: "", cityB: "", tzB: "", wakeB: "08:00", sleepB: "23:00",
+      since: "", me: "A", u: 0,
+    },
+    plans: [], notes: [], bucket: [], memories: [],
+    mood: { A: null, B: null },
+    deleted: {},
+  });
+
+  let data = load();
+  function load() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY));
+      if (raw) return Object.assign(blank(), raw, { settings: Object.assign(blank().settings, raw.settings) });
+    } catch (_) { /* ignore */ }
+    return blank();
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); }
+    catch (e) { toast("Storage is full — try removing some photos."); throw e; }
+  }
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const now = () => Date.now();
+
+  function removeItem(listName, id) {
+    data[listName] = data[listName].filter((x) => x.id !== id);
+    data.deleted[id] = now();
+    save();
+  }
+
+  // ---------- Cities ----------
+  const CITIES = [
+    ["New York", 40.71, -74.01, "America/New_York"], ["Los Angeles", 34.05, -118.24, "America/Los_Angeles"],
+    ["Chicago", 41.88, -87.63, "America/Chicago"], ["Toronto", 43.65, -79.38, "America/Toronto"],
+    ["Vancouver", 49.28, -123.12, "America/Vancouver"], ["Mexico City", 19.43, -99.13, "America/Mexico_City"],
+    ["São Paulo", -23.55, -46.63, "America/Sao_Paulo"], ["Buenos Aires", -34.6, -58.38, "America/Argentina/Buenos_Aires"],
+    ["Bogotá", 4.71, -74.07, "America/Bogota"], ["Lima", -12.05, -77.04, "America/Lima"],
+    ["London", 51.51, -0.13, "Europe/London"], ["Dublin", 53.35, -6.26, "Europe/Dublin"],
+    ["Paris", 48.86, 2.35, "Europe/Paris"], ["Berlin", 52.52, 13.4, "Europe/Berlin"],
+    ["Madrid", 40.42, -3.7, "Europe/Madrid"], ["Rome", 41.9, 12.5, "Europe/Rome"],
+    ["Amsterdam", 52.37, 4.9, "Europe/Amsterdam"], ["Stockholm", 59.33, 18.07, "Europe/Stockholm"],
+    ["Warsaw", 52.23, 21.01, "Europe/Warsaw"], ["Athens", 37.98, 23.73, "Europe/Athens"],
+    ["Istanbul", 41.01, 28.98, "Europe/Istanbul"], ["Moscow", 55.76, 37.62, "Europe/Moscow"],
+    ["Cairo", 30.04, 31.24, "Africa/Cairo"], ["Lagos", 6.52, 3.38, "Africa/Lagos"],
+    ["Nairobi", -1.29, 36.82, "Africa/Nairobi"], ["Addis Ababa", 9.03, 38.74, "Africa/Addis_Ababa"],
+    ["Johannesburg", -26.2, 28.05, "Africa/Johannesburg"], ["Casablanca", 33.57, -7.59, "Africa/Casablanca"],
+    ["Dubai", 25.2, 55.27, "Asia/Dubai"], ["Riyadh", 24.71, 46.68, "Asia/Riyadh"],
+    ["Doha", 25.29, 51.53, "Asia/Qatar"], ["Tehran", 35.69, 51.39, "Asia/Tehran"],
+    ["Karachi", 24.86, 67.0, "Asia/Karachi"], ["Mumbai", 19.08, 72.88, "Asia/Kolkata"],
+    ["Delhi", 28.61, 77.21, "Asia/Kolkata"], ["Dhaka", 23.81, 90.41, "Asia/Dhaka"],
+    ["Bangkok", 13.76, 100.5, "Asia/Bangkok"], ["Singapore", 1.35, 103.82, "Asia/Singapore"],
+    ["Jakarta", -6.21, 106.85, "Asia/Jakarta"], ["Manila", 14.6, 120.98, "Asia/Manila"],
+    ["Hong Kong", 22.32, 114.17, "Asia/Hong_Kong"], ["Shanghai", 31.23, 121.47, "Asia/Shanghai"],
+    ["Beijing", 39.9, 116.41, "Asia/Shanghai"], ["Seoul", 37.57, 126.98, "Asia/Seoul"],
+    ["Tokyo", 35.68, 139.69, "Asia/Tokyo"], ["Sydney", -33.87, 151.21, "Australia/Sydney"],
+    ["Melbourne", -37.81, 144.96, "Australia/Melbourne"], ["Perth", -31.95, 115.86, "Australia/Perth"],
+    ["Auckland", -36.85, 174.76, "Pacific/Auckland"], ["Honolulu", 21.31, -157.86, "Pacific/Honolulu"],
+  ];
+  const findCity = (name) => CITIES.find((c) => c[0].toLowerCase() === (name || "").trim().toLowerCase());
+
+  function distanceKm(a, b) {
+    const R = 6371, rad = (d) => (d * Math.PI) / 180;
+    const dLat = rad(b[1] - a[1]), dLon = rad(b[2] - a[2]);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  // ---------- Time helpers ----------
+  const localTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tzOf = (p) => data.settings["tz" + p] || localTZ;
+  const nameOf = (p) => data.settings["name" + p] || (p === "A" ? "Person 1" : "Person 2");
+  const fmtCache = {};
+  function partsIn(tz, date) {
+    const f = fmtCache[tz] || (fmtCache[tz] = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, hour: "numeric", minute: "numeric", hourCycle: "h23",
+      weekday: "short", month: "short", day: "numeric",
+    }));
+    const o = {};
+    f.formatToParts(date).forEach((p) => (o[p.type] = p.value));
+    return o;
+  }
+  const minutesIn = (tz, date) => { const p = partsIn(tz, date); return (+p.hour % 24) * 60 + +p.minute; };
+  const timeIn = (tz, date) => date.toLocaleTimeString([], { timeZone: tz, hour: "numeric", minute: "2-digit" });
+  const dateTimeIn = (tz, date) => date.toLocaleString([], { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const hm = (s) => { const [h, m] = (s || "0:0").split(":").map(Number); return h * 60 + m; };
+
+  function offsetMinutes(tz, date) {
+    const p = new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" })
+      .formatToParts(date).reduce((o, x) => ((o[x.type] = x.value), o), {});
+    const asUTC = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute);
+    return Math.round((asUTC - Math.floor(date.getTime() / 60000) * 60000) / 60000);
+  }
+
+  function isAwake(p, date) {
+    const m = minutesIn(tzOf(p), date);
+    const w = hm(data.settings["wake" + p]), s = hm(data.settings["sleep" + p]);
+    return w < s ? m >= w && m < s : m >= w || m < s;
+  }
+
+  function dayPeriod(min) {
+    if (min < 300) return "🌙 night";
+    if (min < 720) return "☀️ morning";
+    if (min < 1020) return "🌤 afternoon";
+    if (min < 1260) return "🌆 evening";
+    return "🌙 night";
+  }
+
+  function humanDuration(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    return `${h}h ${m}m ${s % 60}s`;
+  }
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  function toast(msg) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove("show"), 2400);
+  }
+
+  // ---------- Tabs ----------
+  function showTab(name) {
+    $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+    $$(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === name));
+    history.replaceState(null, "", "#" + name);
+    window.scrollTo({ top: 0 });
+  }
+  $("#tabs").addEventListener("click", (e) => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
+  document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) showTab(g.dataset.goto); });
+
+  // ---------- Home ----------
+  function renderHeader() {
+    const a = data.settings.nameA, b = data.settings.nameB;
+    $("#brandNames").textContent = a && b ? `${a} & ${b}` : "Us";
+    $("#heroTitle").textContent = a && b ? `${a} & ${b}` : "Together, apart";
+    const ca = data.settings.cityA, cb = data.settings.cityB;
+    $("#heroSub").textContent = ca && cb ? `${ca} ♥ ${cb}` : "Set your names and cities in Settings to get started.";
+    document.title = a && b ? `${a} & ${b} — Us` : "Us — Together, Apart";
+  }
+
+  function renderClocks() {
+    const d = new Date();
+    ["A", "B"].forEach((p) => {
+      const el = $("#clock" + p), tz = tzOf(p);
+      const m = minutesIn(tz, d), parts = partsIn(tz, d);
+      $(".who", el).textContent = nameOf(p);
+      $(".time", el).textContent = timeIn(tz, d);
+      $(".meta", el).textContent = `${parts.weekday} ${parts.month} ${parts.day} · ${dayPeriod(m)}${isAwake(p, d) ? "" : " · 😴 probably asleep"}`;
+    });
+    const diff = (offsetMinutes(tzOf("B"), d) - offsetMinutes(tzOf("A"), d)) / 60;
+    $("#tzDiff").textContent = diff === 0
+      ? "You're in the same time zone 🎉"
+      : `${nameOf("B")} is ${Math.abs(diff)} hour${Math.abs(diff) === 1 ? "" : "s"} ${diff > 0 ? "ahead of" : "behind"} ${nameOf("A")}.`;
+  }
+
+  function visits() {
+    return data.plans.filter((p) => p.type === "visit").sort((a, b) => a.start - b.start);
+  }
+
+  function renderCountdown() {
+    const t = now(), vs = visits();
+    const current = vs.find((v) => v.start <= t && (v.end || v.start + 864e5) > t);
+    const next = vs.find((v) => v.start > t);
+    const bar = $("#countdownBar");
+    if (current) {
+      $("#countdownBig").textContent = "Together now 💕";
+      $("#countdownLabel").textContent = `${current.title} · ${humanDuration((current.end || current.start + 864e5) - t)} left — make it count!`;
+      bar.style.width = "100%";
+      return;
+    }
+    if (!next) {
+      $("#countdownBig").textContent = "—";
+      $("#countdownLabel").innerHTML = `No visit planned yet. <button class="link" data-goto="plans">Plan one →</button>`;
+      bar.style.width = "0";
+      return;
+    }
+    $("#countdownBig").textContent = humanDuration(next.start - t);
+    $("#countdownLabel").textContent = `until ${next.title} · ${dateTimeIn(tzOf(data.settings.me), new Date(next.start))}`;
+    const prev = [...vs].reverse().find((v) => (v.end || v.start) <= t);
+    const from = prev ? prev.end || prev.start : next.created || t;
+    const pct = next.start > from ? ((t - from) / (next.start - from)) * 100 : 0;
+    bar.style.width = Math.min(100, Math.max(2, pct)) + "%";
+  }
+
+  function callWindows() {
+    const slot = 15 * 60000, start = Math.ceil(now() / slot) * slot, out = [];
+    let cur = null;
+    for (let i = 0; i < 192; i++) {
+      const t = start + i * slot, d = new Date(t);
+      if (isAwake("A", d) && isAwake("B", d)) {
+        if (!cur) cur = { from: t, to: t + slot }; else cur.to = t + slot;
+      } else if (cur) { out.push(cur); cur = null; }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  function renderCallWindows() {
+    const ws = callWindows(), ul = $("#callWindows");
+    const both = isAwake("A", new Date()) && isAwake("B", new Date());
+    const pill = $("#callNow");
+    pill.className = "pill " + (both ? "ok" : "no");
+    pill.textContent = both ? "✅ You're both awake right now — call!" : "💤 One of you is probably asleep";
+    if (!ws.length) { ul.innerHTML = `<li class="empty">No overlap today — try adjusting awake hours in Settings, or leave a voice note.</li>`; return; }
+    ul.innerHTML = ws.slice(0, 2).map((w) => {
+      const f = new Date(w.from), t = new Date(w.to), hrs = ((w.to - w.from) / 36e5).toFixed(1).replace(/\.0$/, "");
+      const dayDiff = Math.round((new Date(f).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+      const when = w.from <= now() + 15 * 60000 ? "Now" : dayDiff === 0 ? "Later today" : dayDiff === 1 ? "Tomorrow" : f.toLocaleDateString([], { weekday: "long" });
+      return `<li><div class="muted small">${when} (your time)</div><b>${esc(nameOf("A"))}:</b> ${timeIn(tzOf("A"), f)}–${timeIn(tzOf("A"), t)} &nbsp; <b>${esc(nameOf("B"))}:</b> ${timeIn(tzOf("B"), f)}–${timeIn(tzOf("B"), t)} <span class="muted small">(${hrs}h)</span></li>`;
+    }).join("");
+  }
+
+  function renderStats() {
+    const s = data.settings;
+    if (s.since) {
+      const days = Math.floor((now() - new Date(s.since + "T00:00").getTime()) / 864e5);
+      $("#statDays").textContent = days >= 0 ? days.toLocaleString() : "—";
+      const sd = new Date(s.since + "T00:00"), today = new Date(); today.setHours(0, 0, 0, 0);
+      let next = new Date(today.getFullYear(), sd.getMonth(), sd.getDate());
+      if (next < today) next = new Date(today.getFullYear() + 1, sd.getMonth(), sd.getDate());
+      const left = Math.round((next - today) / 864e5);
+      $("#statAnniv").textContent = left === 0 ? "Today! 🎉" : `${left} days`;
+    } else { $("#statDays").textContent = "—"; $("#statAnniv").textContent = "—"; }
+
+    const a = findCity(s.cityA), b = findCity(s.cityB);
+    if (a && b) {
+      const km = distanceKm(a, b);
+      $("#statDistance").textContent = `${Math.round(km).toLocaleString()} km`;
+      $("#statDistance").title = `${Math.round(km * 0.621371).toLocaleString()} miles`;
+    } else $("#statDistance").textContent = "—";
+
+    $("#statVisits").textContent = visits().filter((v) => v.start > now()).length;
+  }
+
+  const MOODS = ["😊", "🥰", "😴", "😔", "😤", "🤒", "🥳", "😰", "🫶"];
+  function renderMood() {
+    $$(".mood-person").forEach((el) => {
+      const p = el.dataset.person, m = data.mood[p];
+      $(".who", el).textContent = nameOf(p) + (data.settings.me === p ? " (you)" : "");
+      $(".mood-picker", el).innerHTML = MOODS.map((e) => `<button type="button" class="${m && m.emoji === e ? "active" : ""}" data-emoji="${e}">${e}</button>`).join("");
+      const note = $(".mood-note", el);
+      if (document.activeElement !== note) note.value = m?.note || "";
+      $(".mood-updated", el).textContent = m?.at ? `Updated ${new Date(m.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
+    });
+  }
+  $(".mood-people").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-emoji]"); if (!btn) return;
+    const p = btn.closest(".mood-person").dataset.person;
+    data.mood[p] = { ...(data.mood[p] || {}), emoji: btn.dataset.emoji, at: now() };
+    save(); renderMood();
+  });
+  $(".mood-people").addEventListener("change", (e) => {
+    if (!e.target.classList.contains("mood-note")) return;
+    const p = e.target.closest(".mood-person").dataset.person;
+    data.mood[p] = { ...(data.mood[p] || {}), note: e.target.value.trim(), at: now() };
+    save(); renderMood();
+  });
+
+  const TYPE_ICON = { visit: "✈️", call: "📞", date: "🍿", other: "📌" };
+  function planLine(p) {
+    const s = new Date(p.start);
+    const both = `${esc(nameOf("A"))}: ${dateTimeIn(tzOf("A"), s)} · ${esc(nameOf("B"))}: ${dateTimeIn(tzOf("B"), s)}`;
+    const end = p.end ? ` → ${new Date(p.end).toLocaleDateString([], { month: "short", day: "numeric" })}` : "";
+    return `<span>${TYPE_ICON[p.type] || "📌"}</span><div class="grow"><div><strong>${esc(p.title)}</strong>${end}</div><div class="sub">${both}</div>${p.note ? `<div class="sub">${esc(p.note)}</div>` : ""}</div>`;
+  }
+  function renderUpcoming() {
+    const up = data.plans.filter((p) => (p.end || p.start) >= now()).sort((a, b) => a.start - b.start).slice(0, 4);
+    $("#upcomingList").innerHTML = up.length ? up.map((p) => `<li>${planLine(p)}</li>`).join("") : `<li class="empty">Nothing on the calendar yet.</li>`;
+  }
+
+  // ---------- Plans ----------
+  let calMonth = new Date(); calMonth.setDate(1);
+  $("#planForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target, start = new Date(f.start.value).getTime(), end = f.end.value ? new Date(f.end.value).getTime() : null;
+    if (end && end < start) { toast("End must be after start"); return; }
+    data.plans.push({ id: uid(), title: f.title.value.trim(), type: f.type.value, start, end, note: f.note.value.trim(), created: now(), u: now() });
+    save(); f.reset(); renderAll(); toast("Added to your calendar 💕");
+  });
+  $("#planList").addEventListener("click", (e) => {
+    const id = e.target.closest("[data-del]")?.dataset.del;
+    if (id && confirm("Delete this plan?")) { removeItem("plans", id); renderAll(); }
+  });
+  function renderPlans() {
+    const sorted = [...data.plans].sort((a, b) => a.start - b.start);
+    $("#planList").innerHTML = sorted.length ? sorted.map((p) => `<li class="${(p.end || p.start) < now() ? "past" : ""}">${planLine(p)}<button class="icon-btn" data-del="${p.id}" title="Delete">✕</button></li>`).join("")
+      : `<li class="empty">No plans yet — add your next visit above!</li>`;
+    renderCalendar();
+  }
+  function renderCalendar() {
+    const y = calMonth.getFullYear(), m = calMonth.getMonth();
+    const first = new Date(y, m, 1), startDay = new Date(y, m, 1 - first.getDay());
+    const today = new Date().toDateString();
+    let html = `<div class="cal-head"><button class="icon-btn" id="calPrev">‹</button><strong>${first.toLocaleDateString([], { month: "long", year: "numeric" })}</strong><button class="icon-btn" id="calNext">›</button></div><div class="cal-grid">`;
+    html += ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`).join("");
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(startDay.getFullYear(), startDay.getMonth(), startDay.getDate() + i);
+      const ds = d.getTime(), de = ds + 864e5;
+      const evs = data.plans.filter((p) => p.start < de && (p.end || p.start) >= ds);
+      html += `<div class="cal-day${d.getMonth() !== m ? " other" : ""}${d.toDateString() === today ? " today" : ""}"><div class="n">${d.getDate()}</div>${evs.map((p) => `<span class="cal-ev ev-${p.type}" title="${esc(p.title)}">${esc(p.title)}</span>`).join("")}</div>`;
+    }
+    $("#calendar").innerHTML = html + "</div>";
+    $("#calPrev").onclick = () => { calMonth.setMonth(calMonth.getMonth() - 1); renderCalendar(); };
+    $("#calNext").onclick = () => { calMonth.setMonth(calMonth.getMonth() + 1); renderCalendar(); };
+  }
+
+  // ---------- Notes ----------
+  const noteForm = $("#noteForm");
+  const syncNoteKind = () => (noteForm.openwhen.style.display = noteForm.kind.value === "openwhen" ? "" : "none");
+  noteForm.kind.addEventListener("change", syncNoteKind);
+  noteForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target, kind = f.kind.value;
+    if (kind === "openwhen" && !f.openwhen.value.trim()) { toast("Finish the “open when…” line"); return; }
+    data.notes.unshift({ id: uid(), from: f.from.value, kind, openwhen: f.openwhen.value.trim(), body: f.body.value.trim(), created: now(), opened: false, u: now() });
+    save(); f.body.value = ""; f.openwhen.value = ""; renderNotes(); toast(kind === "openwhen" ? "Letter sealed ✉️" : "Note left 💌");
+  });
+  $("#noteList").addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del]");
+    if (del) { e.stopPropagation(); if (confirm("Delete this note?")) { removeItem("notes", del.dataset.del); renderNotes(); } return; }
+    const sealed = e.target.closest(".note.sealed");
+    if (sealed) {
+      const n = data.notes.find((x) => x.id === sealed.dataset.id);
+      if (n && confirm(`Open this letter?\n\nOnly open it when ${n.openwhen}`)) { n.opened = true; n.u = now(); save(); renderNotes(); }
+    }
+  });
+  function renderNotes() {
+    const sel = noteForm.from, cur = sel.value || data.settings.me;
+    sel.innerHTML = ["A", "B"].map((p) => `<option value="${p}">From ${esc(nameOf(p))}</option>`).join("");
+    sel.value = cur;
+    syncNoteKind();
+    const list = $("#noteList");
+    if (!data.notes.length) { list.innerHTML = `<p class="empty">No notes yet. Leave the first one ♥</p>`; return; }
+    list.innerHTML = data.notes.map((n) => {
+      const other = n.from === "A" ? "B" : "A";
+      const meta = `<div class="from">— ${esc(nameOf(n.from))} to ${esc(nameOf(other))}, ${new Date(n.created).toLocaleDateString([], { dateStyle: "medium" })}</div>`;
+      const del = `<div class="actions"><button class="icon-btn" data-del="${n.id}" title="Delete">✕</button></div>`;
+      if (n.kind === "openwhen" && !n.opened) {
+        return `<div class="note sealed" data-id="${n.id}">${del}<div class="seal">✉️</div><div class="ow">Open when ${esc(n.openwhen)}</div><div class="small">Tap to open</div>${meta}</div>`;
+      }
+      return `<div class="note">${del}${n.kind === "openwhen" ? `<div class="ow">Open when ${esc(n.openwhen)}</div>` : ""}${esc(n.body)}${meta}</div>`;
+    }).join("");
+  }
+
+  // ---------- Bucket ----------
+  $("#bucketForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target;
+    data.bucket.push({ id: uid(), text: f.text.value.trim(), when: f.when.value, done: false, u: now() });
+    save(); f.text.value = ""; renderBucket();
+  });
+  $(".bucket-cols").addEventListener("change", (e) => {
+    const id = e.target.dataset.id, item = data.bucket.find((b) => b.id === id);
+    if (item) { item.done = e.target.checked; item.u = now(); save(); renderBucket(); if (item.done) toast("Checked off! 🎉"); }
+  });
+  $(".bucket-cols").addEventListener("click", (e) => {
+    const id = e.target.closest("[data-del]")?.dataset.del;
+    if (id) { removeItem("bucket", id); renderBucket(); }
+  });
+  function renderBucket() {
+    ["next", "online", "someday"].forEach((w) => {
+      const items = data.bucket.filter((b) => b.when === w).sort((a, b) => a.done - b.done);
+      $("#bucket-" + w).innerHTML = items.length ? items.map((b) => `<li class="${b.done ? "done" : ""}"><input type="checkbox" data-id="${b.id}" ${b.done ? "checked" : ""} /><span class="grow">${esc(b.text)}</span><button class="icon-btn" data-del="${b.id}" title="Delete">✕</button></li>`).join("")
+        : `<li class="empty">Nothing here yet.</li>`;
+    });
+  }
+
+  // ---------- Date ideas ----------
+  const IDEAS = [
+    ["cozy", "Watch the same movie in sync — count down and press play together"],
+    ["cozy", "Bedtime story night: take turns reading chapters of a book aloud"],
+    ["cozy", "Fall asleep on a call together"],
+    ["cozy", "Have a ‘same pajamas, same snack’ night — order identical snacks for each other"],
+    ["cozy", "Do a slow Sunday: video-call while you both do chores with a shared playlist"],
+    ["cozy", "Stargaze from both cities and describe what you can see"],
+    ["fun", "Play an online co-op or party game together"],
+    ["fun", "Take a virtual museum tour and pick your favourite piece"],
+    ["fun", "Two-person trivia: quiz each other on facts about yourselves"],
+    ["fun", "Explore each other's neighbourhood on street view and pick your future date spots"],
+    ["fun", "Have a karaoke battle over video"],
+    ["fun", "Plan a dream trip together with a $0 / $1,000 / unlimited budget"],
+    ["fun", "Do an online escape room as a team"],
+    ["fun", "Go on a ‘walk together’: both go outside and call while you stroll"],
+    ["deep", "36 questions night — take turns asking the classic ‘fall in love’ questions"],
+    ["deep", "Write each other a letter and read it out loud on the call"],
+    ["deep", "Talk about your five-year plan — where do you want to close the distance?"],
+    ["deep", "Share three songs that remind you of each other and explain why"],
+    ["deep", "Look through old photos together and tell the story behind each"],
+    ["deep", "Rose, bud, thorn: share a highlight, something you're excited for, and a struggle"],
+    ["creative", "Draw each other from memory, then reveal"],
+    ["creative", "Make a shared playlist — one song each until you hit 20"],
+    ["creative", "Start a two-person story: alternate one paragraph each day"],
+    ["creative", "Do the same craft or paint-by-numbers kit side by side"],
+    ["creative", "Record a little video tour of your day for each other"],
+    ["creative", "Design your future home together on a floor-plan app"],
+    ["food", "Cook the same recipe at the same time"],
+    ["food", "Order food delivery to each other's place as a surprise"],
+    ["food", "Have a blind taste test of local snacks you mailed each other"],
+    ["food", "Bake-off: same recipe, compare results on camera"],
+    ["food", "Wine, tea or coffee tasting night with the same three picks"],
+    ["food", "Recreate the dish from your first date"],
+  ];
+  const QUESTIONS = [
+    "What's a small thing I do that makes you feel loved?", "Where would you want to live together if money didn't matter?",
+    "What's a memory of us you replay the most?", "What's something new you'd like us to try on our next visit?",
+    "What song would you pick for our first dance?", "What's one habit of mine you secretly love?",
+    "What was your first impression of me?", "What does a perfect lazy Sunday together look like?",
+    "What's something you're proud of this week?", "What's a tradition you'd like us to start?",
+    "Which moment did you know you really liked me?", "What's a place you want to show me in your city?",
+    "If we had one extra day together right now, what would we do?", "What's something you've never told me?",
+    "What's the best gift you've ever received?", "What's a goal you want me to cheer you on for?",
+    "What three words describe us as a couple?", "What do you miss most about being in the same place?",
+    "What are you looking forward to this month?", "What's one thing that would make the distance easier?",
+    "If our relationship were a movie, what genre would it be?", "What's a skill you'd want us to learn together?",
+  ];
+  let ideaCat = "all", lastIdea = null;
+  $("#ideaFilters").addEventListener("click", (e) => {
+    if (!e.target.dataset.cat) return;
+    ideaCat = e.target.dataset.cat;
+    $$("#ideaFilters .chip").forEach((c) => c.classList.toggle("active", c === e.target));
+  });
+  $("#ideaSpin").addEventListener("click", () => {
+    const pool = IDEAS.filter((i) => ideaCat === "all" || i[0] === ideaCat).map((i) => i[1]).filter((i) => i !== lastIdea);
+    lastIdea = pool[Math.floor(Math.random() * pool.length)];
+    $("#ideaText").textContent = lastIdea;
+    $("#ideaSchedule").disabled = false;
+  });
+  $("#ideaSchedule").addEventListener("click", () => {
+    if (!lastIdea) return;
+    const f = $("#planForm");
+    f.title.value = lastIdea; f.type.value = "date";
+    showTab("plans"); f.start.focus();
+    toast("Pick a time that works for you both");
+  });
+  function renderQotd() {
+    const d = new Date(), idx = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) % QUESTIONS.length;
+    $("#qotd").textContent = QUESTIONS[idx];
+  }
+
+  // ---------- Memories ----------
+  function resizeImage(file, max = 1000) {
+    return new Promise((resolve, reject) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/jpeg", 0.8));
+      };
+      img.onerror = reject;
+      img.src = url;
+    });
+  }
+  $("#memoryForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    let photo = null;
+    if (f.photo.files[0]) {
+      try { photo = await resizeImage(f.photo.files[0]); } catch (_) { toast("Couldn't read that photo"); return; }
+    }
+    const m = { id: uid(), title: f.title.value.trim(), date: f.date.value, text: f.text.value.trim(), photo, u: now() };
+    data.memories.push(m);
+    try { save(); } catch (_) { data.memories.pop(); return; }
+    f.reset(); renderMemories(); toast("Memory saved 📸");
+  });
+  $("#memoryList").addEventListener("click", (e) => {
+    const id = e.target.closest("[data-del]")?.dataset.del;
+    if (id && confirm("Delete this memory?")) { removeItem("memories", id); renderMemories(); }
+  });
+  function renderMemories() {
+    const ms = [...data.memories].sort((a, b) => b.date.localeCompare(a.date));
+    $("#memoryList").innerHTML = ms.length ? ms.map((m) => `<div class="memory"><div class="actions"><button class="icon-btn" data-del="${m.id}" title="Delete">✕</button></div><div class="date">${new Date(m.date + "T00:00").toLocaleDateString([], { dateStyle: "long" })}</div><h2>${esc(m.title)}</h2>${m.photo ? `<img src="${m.photo}" alt="${esc(m.title)}" />` : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}</div>`).join("")
+      : `<p class="empty">Your story starts here — add your first memory.</p>`;
+  }
+
+  // ---------- Settings ----------
+  const sf = $("#settingsForm");
+  (function initSettings() {
+    let zones = [];
+    try { zones = Intl.supportedValuesOf("timeZone"); } catch (_) { zones = [...new Set(CITIES.map((c) => c[3]))].sort(); }
+    if (!zones.includes(localTZ)) zones.unshift(localTZ);
+    const opts = zones.map((z) => `<option value="${z}">${z.replace(/_/g, " ")}</option>`).join("");
+    $$(".tz-select").forEach((s) => (s.innerHTML = opts));
+    $("#cityList").innerHTML = CITIES.map((c) => `<option value="${c[0]}">`).join("");
+    ["A", "B"].forEach((p) => sf["city" + p].addEventListener("change", () => {
+      const c = findCity(sf["city" + p].value);
+      if (c) sf["tz" + p].value = c[3];
+    }));
+  })();
+  function fillSettings() {
+    const s = data.settings;
+    Object.keys(s).forEach((k) => { if (sf[k] && k !== "u") sf[k].value = s[k] || (k.startsWith("tz") ? localTZ : sf[k].value); });
+    sf.me.options[0].textContent = s.nameA || "Person 1";
+    sf.me.options[1].textContent = s.nameB || "Person 2";
+  }
+  sf.addEventListener("submit", (e) => {
+    e.preventDefault();
+    Object.keys(data.settings).forEach((k) => { if (sf[k] && k !== "u") data.settings[k] = sf[k].value.trim(); });
+    data.settings.u = now();
+    save(); renderAll(); toast("Saved ♥");
+  });
+
+  $("#exportBtn").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `us-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $("#importFile").addEventListener("change", async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      const inc = JSON.parse(await file.text());
+      merge(inc);
+      save(); renderAll(); toast("Merged your partner's updates 💞");
+    } catch (_) { toast("That file doesn't look like an Us backup"); }
+    e.target.value = "";
+  });
+  function merge(inc) {
+    if (!inc || typeof inc !== "object" || !Array.isArray(inc.plans)) throw new Error("bad file");
+    Object.assign(data.deleted, inc.deleted || {});
+    ["plans", "notes", "bucket", "memories"].forEach((k) => {
+      const map = new Map(data[k].map((x) => [x.id, x]));
+      (inc[k] || []).forEach((x) => { const mine = map.get(x.id); if (!mine || (x.u || 0) > (mine.u || 0)) map.set(x.id, x); });
+      data[k] = [...map.values()].filter((x) => !data.deleted[x.id]);
+    });
+    ["A", "B"].forEach((p) => { const a = data.mood[p], b = inc.mood?.[p]; if (b && (!a || (b.at || 0) > (a.at || 0))) data.mood[p] = b; });
+    if (inc.settings && (inc.settings.u || 0) > (data.settings.u || 0)) {
+      const me = data.settings.me; // keep "this device" choice local
+      data.settings = Object.assign(blank().settings, inc.settings, { me });
+    }
+  }
+  $("#resetBtn").addEventListener("click", () => {
+    if (confirm("Erase all data on this device? Export a backup first if you want to keep it.")) {
+      localStorage.removeItem(KEY); data = blank(); renderAll(); toast("All cleared");
+    }
+  });
+
+  // ---------- Boot ----------
+  function renderAll() {
+    renderHeader(); fillSettings(); renderClocks(); renderCountdown(); renderCallWindows();
+    renderStats(); renderMood(); renderUpcoming(); renderPlans(); renderNotes(); renderBucket();
+    renderMemories(); renderQotd();
+  }
+  renderAll();
+  const initial = location.hash.slice(1);
+  if (initial && $("#" + CSS.escape(initial) + ".tab-panel")) showTab(initial);
+  else if (!data.settings.nameA) showTab("settings");
+
+  setInterval(() => { renderClocks(); renderCountdown(); }, 1000);
+  setInterval(() => { renderCallWindows(); renderStats(); renderUpcoming(); }, 60000);
+})();
