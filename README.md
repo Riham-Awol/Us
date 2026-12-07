@@ -22,7 +22,8 @@ just open `index.html` in a browser (or host the folder on GitHub Pages / Netlif
 database. Everything you add — plans, notes, bucket list, check-ins, memories and settings —
 is saved there and shows up live on your partner's device. Photos go to the artifact's file
 storage. To use it together, open the artifact on claude.ai, choose **Share**, and invite your
-partner as a **Contributor** (or Editor) so they can add things too.
+partner by email as an **Editor** so they can add things too (people outside your
+organization who are only Viewers or Contributors can look but not save).
 
 Database layout: `plans/<id>`, `notes/<id>`, `bucket/<id>`, `memories/<id>`, `us/settings`,
 `mood/A`, `mood/B`. Which person a device belongs to is remembered on that device only.

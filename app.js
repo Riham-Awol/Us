@@ -49,7 +49,7 @@
   function dbFail(e) {
     const code = e && e.code;
     if (code === "quota_exceeded") toast("The shared database is full — delete some old items or photos.");
-    else if (code === "invalid_argument" && !dbReadOnly) { dbReadOnly = true; toast("You can view but not edit — ask your partner to share as Contributor."); }
+    else if (code === "invalid_argument" && !dbReadOnly) { dbReadOnly = true; toast("You can view but not edit — ask your partner to invite you as an Editor."); }
     else toast("Couldn't save to the cloud — check your connection.");
     setSync("error");
   }
