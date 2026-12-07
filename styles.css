@@ -330,3 +330,23 @@ fieldset label { display: flex; flex-direction: column; font-size: .85rem; color
   .settings-grid { grid-template-columns: 1fr; }
   .toast { max-width: calc(100vw - 2rem); text-align: center; border-radius: 16px; }
 }
+
+/* ---------- Signed in ---------- */
+.hello { display: inline-flex; align-items: center; gap: .35rem; font-family: system-ui, sans-serif; font-size: .85rem; font-weight: 600; color: var(--plum); margin-left: .3rem; }
+.hello img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+.notice { background: #fdeccf; color: #7a4f0c; border-radius: 12px; padding: .7rem 1rem; margin-bottom: 1rem; font-size: .92rem; }
+.partner-info { line-height: 1.5; }
+
+/* ---------- Join screen ---------- */
+body.joining .tab-panel, body.joining .tabs { display: none !important; }
+.join { display: flex; justify-content: center; padding: 1rem 0 3rem; }
+.join-card { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: .7rem; text-align: center; padding: 1.8rem 1.6rem; }
+.join-card h1 { margin: 0; }
+.join-card p { margin: 0 0 .4rem; }
+.join-card label { display: flex; flex-direction: column; gap: .25rem; text-align: left; font-size: .85rem; color: var(--muted); }
+.join-card input, .join-card select { font-size: 16px; }
+.join-times { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.join-card .primary { min-height: 48px; font-size: 1rem; margin-top: .3rem; }
+.join-avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; align-self: center; box-shadow: 0 0 0 4px var(--rose-soft); }
+.think-btn:disabled { opacity: .55; cursor: default; box-shadow: none; }
+@media (max-width: 600px) { .join-times { grid-template-columns: 1fr; } }

@@ -13,6 +13,7 @@
       <span class="heart">♥</span>
       <span id="brandNames">Us</span>
       <span id="syncBadge" class="sync" data-state="local">📱 This device</span>
+      <span id="hello" class="hello" hidden><img id="helloAvatar" alt="" /><span id="helloName"></span></span>
     </div>
     <nav class="tabs" id="tabs">
       <button data-tab="home" class="active">Home</button>
@@ -26,6 +27,25 @@
   </header>
 
   <main>
+    <div id="notice" class="notice" hidden></div>
+
+    <!-- First visit on the shared page: join as one of the two of you -->
+    <section id="join" class="join" hidden>
+      <form id="joinForm" class="card join-card">
+        <img id="joinAvatar" class="join-avatar" alt="" />
+        <h1 id="joinTitle">Welcome 💕</h1>
+        <p id="joinSub" class="muted">You're signed in. Tell us a little about you — this links your account to this page, so everything you add shows up as you.</p>
+        <label>Your name <input name="name" required maxlength="40" autocomplete="given-name" /></label>
+        <label>Your city <input name="city" list="cityList" placeholder="Start typing…" /></label>
+        <label>Your time zone <select name="tz" class="tz-select"></select></label>
+        <div class="join-times">
+          <label>You usually wake up at <input name="wake" type="time" value="08:00" /></label>
+          <label>You usually go to bed at <input name="sleep" type="time" value="23:00" /></label>
+        </div>
+        <button type="submit" class="primary">Join</button>
+      </form>
+    </section>
+
     <!-- HOME -->
     <section id="home" class="tab-panel active">
       <div class="hero">
@@ -96,17 +116,10 @@
         </div>
 
         <div class="card mood">
-          <h2>Today's check-in</h2>
-          <p class="muted small">How are you feeling, and what's the weather like where you are?</p>
+          <h2>Your check-in</h2>
+          <p class="muted small">How are you feeling, and what's the weather like where you are? Your partner sees it at the top of their page.</p>
           <div class="mood-people">
             <div class="mood-person" data-person="A">
-              <div class="who"></div>
-              <div class="mood-picker"></div>
-              <div class="wx-picker"></div>
-              <input type="text" class="mood-note" placeholder="Add a note…" maxlength="120" />
-              <div class="mood-updated muted small"></div>
-            </div>
-            <div class="mood-person" data-person="B">
               <div class="who"></div>
               <div class="mood-picker"></div>
               <div class="wx-picker"></div>
@@ -179,8 +192,8 @@
       <h1>Love notes</h1>
       <p class="muted">Leave little notes for each other — or write “open when…” letters to be opened at the right moment.</p>
       <form id="noteForm" class="card">
+        <p class="muted small" id="noteFrom"></p>
         <div class="form-row">
-          <select name="from"></select>
           <select name="kind">
             <option value="note">💌 Note</option>
             <option value="openwhen">✉️ Open when…</option>
@@ -258,30 +271,32 @@
       <h1>Settings</h1>
       <form id="settingsForm" class="card settings-grid">
         <fieldset>
-          <legend>Person 1</legend>
-          <label>Name <input name="nameA" required /></label>
-          <label>City <input name="cityA" list="cityList" placeholder="Start typing…" /></label>
-          <label>Time zone <select name="tzA" class="tz-select"></select></label>
-          <label>Awake from <input name="wakeA" type="time" value="08:00" /></label>
-          <label>Bedtime <input name="sleepA" type="time" value="23:00" /></label>
+          <legend>About you</legend>
+          <label>Your name <input name="name" required maxlength="40" autocomplete="given-name" /></label>
+          <label>Your city <input name="city" list="cityList" placeholder="Start typing…" /></label>
+          <label>Your time zone <select name="tz" class="tz-select"></select></label>
+          <label>You usually wake up at <input name="wake" type="time" value="08:00" /></label>
+          <label>You usually go to bed at <input name="sleep" type="time" value="23:00" /></label>
         </fieldset>
-        <fieldset>
-          <legend>Person 2</legend>
-          <label>Name <input name="nameB" required /></label>
-          <label>City <input name="cityB" list="cityList" placeholder="Start typing…" /></label>
-          <label>Time zone <select name="tzB" class="tz-select"></select></label>
-          <label>Awake from <input name="wakeB" type="time" value="08:00" /></label>
-          <label>Bedtime <input name="sleepB" type="time" value="23:00" /></label>
+        <fieldset class="partner-edit">
+          <legend>Your partner</legend>
+          <label>Their name <input name="pName" maxlength="40" /></label>
+          <label>Their city <input name="pCity" list="cityList" placeholder="Start typing…" /></label>
+          <label>Their time zone <select name="pTz" class="tz-select"></select></label>
+          <label>They usually wake up at <input name="pWake" type="time" value="08:00" /></label>
+          <label>They usually go to bed at <input name="pSleep" type="time" value="23:00" /></label>
+        </fieldset>
+        <fieldset class="partner-view" hidden>
+          <legend>Your partner</legend>
+          <div id="partnerInfo" class="partner-info"></div>
+          <p class="muted small">Your partner keeps their own details up to date from their account.</p>
         </fieldset>
         <fieldset>
           <legend>Us</legend>
           <label>Together since <input name="since" type="date" /></label>
-          <label>This device belongs to
-            <select name="me"><option value="A">Person 1</option><option value="B">Person 2</option></select>
-          </label>
         </fieldset>
         <div class="settings-actions">
-          <button type="submit" class="primary">Save settings</button>
+          <button type="submit" class="primary">Save</button>
         </div>
       </form>
       <datalist id="cityList"></datalist>

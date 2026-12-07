@@ -23,23 +23,34 @@ just open `index.html` in a browser (or host the folder on GitHub Pages / Netlif
 - **Virtual date ideas** – a generator by mood (cozy, playful, deep talk, creative, food) that can go straight onto the calendar, plus a shared question of the day.
 - **Memories timeline** – photos and moments, auto-resized to save space.
 
+## Signing in
+
+On the shared claude.ai page you're already signed in with your Claude account, so there's no
+separate password. The first time you open it, a short **Join** screen asks for your name, city,
+time zone and usual waking hours, and links them to your account. The first two people to join
+are the couple. Anyone else who opens the page can look but can't add anything.
+
+After joining you only get your own inputs: your check-in, your own details in Settings, and
+notes and daily notes signed as you. Your partner's feeling, weather and details show on your
+page but can't be edited by you. The database rules enforce this too: `members/<id>`,
+`mood/<id>` and `pings/<id>` can only be written by that person (and the page owner).
+
 ## Where the data is saved
 
 **Shared database (recommended).** The site is published as a Claude artifact with a built-in
-database. Everything you add — plans, notes, bucket list, check-ins, memories and settings —
-is saved there and shows up live on your partner's device. Photos go to the artifact's file
-storage. To use it together, open the artifact on claude.ai, choose **Share**, and invite your
-partner by email as an **Editor** so they can add things too (people outside your
-organization who are only Viewers or Contributors can look but not save).
+database, so everything you add shows up live on your partner's device. Photos go to the
+artifact's file storage. Invite your partner from **Share** by email as an **Editor** (people
+outside your organization who are only Viewers or Contributors can look but not save).
 
 Database layout: `plans/<id>`, `notes/<id>`, `bucket/<id>`, `memories/<id>`, `daily/<YYYY-MM-DD>`,
-`us/settings`, `mood/A`, `mood/B`, `pings/A`, `pings/B`. Which person a device belongs to is remembered on that device only.
+`us/settings` (the date you got together), and per person `members/<id>`, `mood/<id>`,
+`pings/<id>`.
 
 The first time a browser connects to the shared database, anything it already had saved
 locally is moved up automatically (only if the database is still empty).
 
-**Standalone.** Opened directly (from a file, GitHub Pages, etc.) the site saves to the
-browser's `localStorage` instead, and you can swap backups with **Settings → Export / Import**
+**Standalone.** Opened directly (from a file, GitHub Pages, etc.) there's no sign-in: Settings
+has "About you" and "Your partner", and the site saves to the browser's `localStorage` instead, and you can swap backups with **Settings → Export / Import**
 (imports merge, and deletes carry over).
 
 ## Files

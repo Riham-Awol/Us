@@ -34,18 +34,41 @@
   }
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const now = () => Date.now();
-  // "Which person is this device" stays on this device only.
-  const ME_KEY = "us-me";
-  const getMe = () => { try { return localStorage.getItem(ME_KEY) || data.settings.me || "A"; } catch (_) { return "A"; } };
-  const setMe = (v) => { try { localStorage.setItem(ME_KEY, v); } catch (_) { /* ignore */ } };
+  // ---------- Who's who ----------
+  // On the shared page each of you is signed in with your claude.ai account.
+  // members/<your id> holds your own details; the first two people to join
+  // are "A" and "B" (in the order they joined). On its own, without sign-in,
+  // the page has one user: you are "A" and your partner is "B".
+  const PERSON_KEYS = ["name", "city", "tz", "wake", "sleep"];
+  let viewer = { id: null, name: "", avatarUrl: "" };
+  let members = [], membersLoaded = false, legacy = null, joinFilled = false;
+  const rawMood = {}, rawPings = {};
+  const slotIds = () => ({ A: members[0]?.id || null, B: members[1]?.id || null });
+  function getMe() {
+    if (!db) return "A";
+    const i = members.findIndex((m) => m.id === viewer.id);
+    return i === 0 ? "A" : i === 1 ? "B" : null;
+  }
+  const otherOf = (p) => (p === "B" ? "A" : "B");
+  function applyMembers() {
+    if (!db) return;
+    const ids = slotIds(), def = blank().settings;
+    ["A", "B"].forEach((p) => {
+      const m = members[p === "A" ? 0 : 1];
+      PERSON_KEYS.forEach((k) => (data.settings[k + p] = (m && typeof m[k] === "string" && m[k]) || def[k + p]));
+      data.mood[p] = ids[p] ? rawMood[ids[p]] || null : null;
+      data.pings[p] = ids[p] ? rawPings[ids[p]] || null : null;
+    });
+  }
 
   // ---------- Shared database ----------
   // When hosted with the db capability, every item lives in the shared
   // database so both partners see changes live: plans/<id>, notes/<id>,
-  // bucket/<id>, memories/<id>, daily/<YYYY-MM-DD>, us/settings,
-  // mood/A, mood/B, pings/A and pings/B.
+  // bucket/<id>, memories/<id>, daily/<YYYY-MM-DD>, us/settings (the date
+  // you got together), and per person members/<id>, mood/<id>, pings/<id>
+  // (each person can only change their own).
   const LISTS = ["plans", "notes", "bucket", "memories", "daily"];
-  let db = null, assets = null, dbReadOnly = false, autoSettings = false;
+  let db = null, assets = null, dbReadOnly = false;
   const plain = (o) => JSON.parse(JSON.stringify(o));
 
   function dbFail(e) {
@@ -77,8 +100,7 @@
     save();
     if (db) { try { await db.doc(`${list}/${id}`).delete(); } catch (e) { dbFail(e); } }
   }
-  const putSettings = () => { data.settings.u = now(); save(); return writeDoc("us/settings", data.settings); };
-  const putMood = (p) => { save(); return writeDoc("mood/" + p, data.mood[p] || {}); };
+  const putMood = (p) => { save(); return db ? writeDoc("mood/" + viewer.id, data.mood[p] || {}) : true; };
 
   function setSync(state) {
     const el = $("#syncBadge"), info = $("#syncInfo");
@@ -100,18 +122,23 @@
     try { db = await window.claude.use("db"); } catch (_) { db = null; }
     try { assets = await window.claude.use("assets"); } catch (_) { assets = null; }
     if (!db) { setSync("local"); return; }
+    try {
+      const u = await window.claude.use("user");
+      if (u) { const m = await u.me(); viewer = { id: m.id, name: m.name || "", avatarUrl: m.avatarUrl || "" }; }
+    } catch (_) { /* no identity */ }
+    legacy = Object.assign({}, data.settings);
     $$(".local-only").forEach((el) => (el.hidden = true));
+    $(".partner-edit").hidden = true; $(".partner-view").hidden = false;
+    $(".partner-edit").disabled = true;
+    applyMembers(); renderAll(); updateJoin();
 
     // First time on the shared database: move anything saved in this browser up.
     try {
       const [s0, ...lists] = await Promise.all([db.doc("us/settings").get(), ...LISTS.map((l) => db.collection(l).limit(1).get())]);
       const remoteEmpty = !s0.exists && lists.every((q) => q.empty);
-      const localHas = LISTS.some((l) => data[l].length) || data.settings.nameA;
-      if (remoteEmpty && localHas) {
-        if (data.settings.nameA) await writeDoc("us/settings", data.settings);
+      if (remoteEmpty && LISTS.some((l) => data[l].length)) {
+        if (legacy.since) await writeDoc("us/settings", { since: legacy.since });
         for (const l of LISTS) for (const it of data[l]) await writeDoc(`${l}/${it.id}`, it);
-        for (const p of ["A", "B"]) if (data.mood[p]) await writeDoc("mood/" + p, data.mood[p]);
-        for (const p of ["A", "B"]) if (data.pings[p]) await writeDoc("pings/" + p, data.pings[p]);
         toast("Moved your saved data to the shared database ☁️");
       }
     } catch (_) { /* subscriptions below report problems */ }
@@ -125,29 +152,95 @@
       live(snap.metadata); save(); renderAll();
     }, onErr));
     db.doc("us/settings").onSnapshot((d) => {
-      if (d.exists) data.settings = Object.assign(blank().settings, d.data());
-      // Partner already set things up: skip the first-run settings screen.
-      if (autoSettings && data.settings.nameA) { autoSettings = false; showTab("home"); }
+      const body = d.exists ? d.data() : {};
+      data.settings.since = typeof body.since === "string" ? body.since : "";
+      if (body.nameA || body.nameB) legacy = Object.assign({}, body, legacy.nameA ? legacy : {});
       live(d.metadata); save(); renderAll();
     }, onErr);
-    ["A", "B"].forEach((p) => db.doc("mood/" + p).onSnapshot((d) => {
-      data.mood[p] = d.exists ? d.data() : null;
-      live(d.metadata); save(); renderMood(); renderClocks();
-    }, onErr));
-    ["A", "B"].forEach((p) => db.doc("pings/" + p).onSnapshot((d) => {
-      const prev = data.pings[p], remote = d.exists ? d.data() : null;
+    db.collection("members").onSnapshot((snap) => {
+      members = snap.docs
+        .map((d) => Object.assign({}, d.data(), { id: d.id }))
+        .filter((m) => typeof m.name === "string" && m.name)
+        .sort((x, y) => (x.joined || 0) - (y.joined || 0) || x.id.localeCompare(y.id));
+      membersLoaded = !snap.metadata.fromCache || membersLoaded || snap.size > 0;
+      applyMembers(); checkPartnerPing(false);
+      live(snap.metadata); save(); renderAll(); updateJoin();
+    }, onErr);
+    db.collection("mood").onSnapshot((snap) => {
+      for (const k of Object.keys(rawMood)) delete rawMood[k];
+      snap.docs.forEach((d) => (rawMood[d.id] = d.data()));
+      applyMembers(); live(snap.metadata); save(); renderMood(); renderClocks();
+    }, onErr);
+    db.collection("pings").onSnapshot((snap) => {
       // Keep my own taps that haven't finished saving yet.
-      if (p === getMe() && prev && (!remote || (prev.count || 0) > (remote.count || 0))) return;
-      data.pings[p] = remote;
-      // Partner just tapped "thinking of you": celebrate on this screen.
-      if (p !== getMe() && seenPings[p] !== undefined && data.pings[p] && data.pings[p].last > (seenPings[p] || 0)) {
-        hearts(); toast(`${nameOf(p)} is thinking of you 💭`);
-      }
-      seenPings[p] = data.pings[p] ? data.pings[p].last : 0;
-      if (prev !== data.pings[p]) { live(d.metadata); save(); renderThinking(); renderStats(); }
-    }, onErr));
+      for (const k of Object.keys(rawPings)) if (!(k === viewer.id && pingPending)) delete rawPings[k];
+      snap.docs.forEach((d) => { if (!(d.id === viewer.id && pingPending)) rawPings[d.id] = d.data(); });
+      applyMembers(); checkPartnerPing(true);
+      live(snap.metadata); save(); renderThinking(); renderStats();
+    }, onErr);
   }
-  const seenPings = {};
+  // Partner just tapped "thinking of you": celebrate on this screen.
+  let seenPartnerPing = null, pingPending = false;
+  function checkPartnerPing(celebrate) {
+    const mine = getMe(); if (!mine) return;
+    const partner = otherOf(mine), last = (data.pings[partner] && data.pings[partner].last) || 0;
+    if (!slotIds()[partner]) return;
+    if (celebrate && seenPartnerPing !== null && last > seenPartnerPing) { hearts(); toast(`${nameOf(partner)} is thinking of you 💭`); }
+    seenPartnerPing = last;
+  }
+
+  // ---------- Joining ----------
+  function updateJoin() {
+    const notice = $("#notice");
+    let msg = "";
+    if (db && !viewer.id) msg = "Sign in to claude.ai to join this page — until then you can only look around.";
+    else if (db && membersLoaded && !getMe() && members.length >= 2) {
+      msg = `This page belongs to ${members[0].name} & ${members[1].name}. You can look around, but only they can add things.`;
+      dbReadOnly = true;
+    }
+    notice.textContent = msg; notice.hidden = !msg;
+    const show = !!(db && viewer.id && membersLoaded && !getMe() && members.length < 2);
+    document.body.classList.toggle("joining", show);
+    $("#join").hidden = !show;
+    if (show) {
+      const jf = $("#joinForm"), first = members[0];
+      $("#joinTitle").textContent = first ? `${first.name} is waiting for you 💕` : "Welcome 💕";
+      $("#joinSub").textContent = first
+        ? `You're signed in. Add your details to join ${first.name} here — after that, everything you add shows up as you.`
+        : "You're signed in. Tell us a little about you — this links your account to this page, so everything you add shows up as you. Then invite your partner.";
+      const av = $("#joinAvatar"); av.hidden = !viewer.avatarUrl; if (viewer.avatarUrl) av.src = viewer.avatarUrl;
+      if (!joinFilled) {
+        joinFilled = true;
+        const slot = first ? "B" : "A", old = legacy || {};
+        jf.name.value = old["name" + slot] || viewer.name || "";
+        jf.city.value = old["city" + slot] || "";
+        jf.tz.value = (findCity(jf.city.value) || [])[3] || old["tz" + slot] || localTZ;
+        jf.wake.value = old["wake" + slot] || "08:00";
+        jf.sleep.value = old["sleep" + slot] || "23:00";
+      }
+    }
+    // Greeting in the top bar once you're in.
+    const mine = getMe(), hello = $("#hello");
+    hello.hidden = !(db && mine);
+    if (db && mine) {
+      $("#helloName").textContent = `Hi, ${nameOf(mine)}`;
+      const img = $("#helloAvatar"); img.hidden = !viewer.avatarUrl; if (viewer.avatarUrl) img.src = viewer.avatarUrl;
+    }
+  }
+  document.getElementById("joinForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector("button[type=submit]");
+    const body = { name: f.name.value.trim(), city: f.city.value.trim(), tz: f.tz.value, wake: f.wake.value, sleep: f.sleep.value, joined: now() };
+    if (!body.name) return;
+    btn.disabled = true; btn.textContent = "Joining…";
+    const ok = await writeDoc("members/" + viewer.id, body);
+    btn.disabled = false; btn.textContent = "Join";
+    if (!ok) return;
+    if (!members.some((m) => m.id === viewer.id)) members.push(Object.assign({}, body, { id: viewer.id }));
+    applyMembers(); renderAll(); updateJoin(); loadWeather();
+    showTab("home");
+    toast(members.length < 2 ? "You're in! Now invite your partner from the Share menu 💌" : `You're in — welcome! 💞`);
+  });
 
   // Page-made confirm dialog (browser confirm() is blocked on hosted pages).
   function ask(message, yes = "OK") {
@@ -203,7 +296,7 @@
   // ---------- Time helpers ----------
   const localTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const tzOf = (p) => data.settings["tz" + p] || localTZ;
-  const nameOf = (p) => data.settings["name" + p] || (p === "A" ? "Person 1" : "Person 2");
+  const nameOf = (p) => data.settings["name" + p] || (p === (getMe() || "A") ? "You" : "Your partner");
   const fmtCache = {};
   function partsIn(tz, date) {
     const f = fmtCache[tz] || (fmtCache[tz] = new Intl.DateTimeFormat("en-US", {
@@ -496,6 +589,7 @@
   df.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = df.text.value.trim();
+    if (!getMe()) return;
     if (!text) { toast("Write something first ✍️"); return; }
     const key = dayKey();
     let item = data.daily.find((x) => x.date === key);
@@ -509,17 +603,23 @@
   // ---------- Thinking of you ----------
   let pingTimer = null;
   $("#thinkBtn").addEventListener("click", () => {
-    const me = getMe(), cur = data.pings[me] || { count: 0 };
+    const me = getMe(); if (!me) return;
+    const cur = data.pings[me] || { count: 0 };
     data.pings[me] = { count: (cur.count || 0) + 1, last: now() };
-    seenPings[me] = data.pings[me].last;
+    if (db) { rawPings[viewer.id] = data.pings[me]; pingPending = true; }
     hearts(); renderThinking(); renderStats();
     // Gather quick taps into one save.
     clearTimeout(pingTimer);
-    pingTimer = setTimeout(() => { save(); writeDoc("pings/" + me, data.pings[me]); }, 700);
+    pingTimer = setTimeout(async () => {
+      save();
+      if (db) { await writeDoc("pings/" + viewer.id, data.pings[me]); pingPending = false; }
+    }, 700);
   });
   function renderThinking() {
-    const me = getMe(), other = me === "A" ? "B" : "A", mine = data.pings[me], theirs = data.pings[other];
-    $("#thinkBtn span").textContent = `I'm thinking of you, ${nameOf(other)}`;
+    const me = getMe() || "A", other = otherOf(me), mine = data.pings[me], theirs = data.pings[other];
+    const waiting = db && !slotIds()[other];
+    $("#thinkBtn").disabled = !getMe() || waiting;
+    $("#thinkBtn span").textContent = waiting ? "Waiting for your partner to join" : `I'm thinking of you, ${nameOf(other)}`;
     const parts = [];
     if (theirs && theirs.last) parts.push(`<b>${esc(nameOf(other))}</b> last thought of you ${relTime(theirs.last)}`);
     parts.push(`You've sent ${mine?.count || 0} · ${esc(nameOf(other))} has sent ${theirs?.count || 0}`);
@@ -540,9 +640,13 @@
   }
 
   function renderMood() {
+    const mine = getMe();
+    $(".card.mood").hidden = !mine;
     $$(".mood-person").forEach((el) => {
-      const p = el.dataset.person, m = data.mood[p];
-      $(".who", el).textContent = nameOf(p) + (getMe() === p ? " (you)" : "");
+      if (!mine) return;
+      el.dataset.person = mine;
+      const p = mine, m = data.mood[p];
+      $(".who", el).textContent = `${nameOf(p)} (you)`;
       $(".mood-picker", el).innerHTML = MOODS.map(([e, w]) => `<button type="button" class="${m && m.emoji === e ? "active" : ""}" data-emoji="${e}" title="${w}" aria-label="${w}">${e}</button>`).join("");
       $(".wx-picker", el).innerHTML = `<span class="muted small">Weather:</span>` + WX_OPTS.map(([e, w]) => `<button type="button" class="${m && m.weather === e ? "active" : ""}" data-wx="${e}" title="${w}" aria-label="${w}">${e}</button>`).join("");
       const note = $(".mood-note", el);
@@ -552,15 +656,18 @@
   }
   $(".mood-people").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-emoji],[data-wx]"); if (!btn) return;
-    const p = btn.closest(".mood-person").dataset.person, cur = data.mood[p] || {};
+    const p = getMe(); if (!p) return;
+    const cur = data.mood[p] || {};
     if (btn.dataset.emoji) data.mood[p] = { ...cur, emoji: btn.dataset.emoji, at: now() };
     else data.mood[p] = { ...cur, weather: cur.weather === btn.dataset.wx ? "" : btn.dataset.wx, at: now() };
+    if (db) rawMood[viewer.id] = data.mood[p];
     renderMood(); renderClocks(); putMood(p);
   });
   $(".mood-people").addEventListener("change", (e) => {
     if (!e.target.classList.contains("mood-note")) return;
-    const p = e.target.closest(".mood-person").dataset.person;
+    const p = getMe(); if (!p) return;
     data.mood[p] = { ...(data.mood[p] || {}), note: e.target.value.trim(), at: now() };
+    if (db) rawMood[viewer.id] = data.mood[p];
     renderMood(); renderClocks(); putMood(p);
   });
 
@@ -622,7 +729,8 @@
     e.preventDefault();
     const f = e.target, kind = f.kind.value;
     if (kind === "openwhen" && !f.openwhen.value.trim()) { toast("Finish the “open when…” line"); return; }
-    const item = { id: uid(), from: f.from.value, kind, openwhen: f.openwhen.value.trim(), body: f.body.value.trim(), created: now(), opened: false };
+    if (!getMe()) return;
+    const item = { id: uid(), from: getMe(), kind, openwhen: f.openwhen.value.trim(), body: f.body.value.trim(), created: now(), opened: false };
     data.notes.unshift(item);
     putItem("notes", item);
     f.body.value = ""; f.openwhen.value = ""; renderNotes(); toast(kind === "openwhen" ? "Letter sealed ✉️" : "Note left 💌");
@@ -637,9 +745,8 @@
     }
   });
   function renderNotes() {
-    const sel = noteForm.from, cur = sel.value || getMe();
-    sel.innerHTML = ["A", "B"].map((p) => `<option value="${p}">From ${esc(nameOf(p))}</option>`).join("");
-    sel.value = cur;
+    const mine = getMe() || "A";
+    $("#noteFrom").textContent = `From ${nameOf(mine)}, to ${nameOf(otherOf(mine))}`;
     syncNoteKind();
     const list = $("#noteList");
     if (!data.notes.length) { list.innerHTML = `<p class="empty">No notes yet. Leave the first one ♥</p>`; return; }
@@ -817,25 +924,43 @@
     const opts = zones.map((z) => `<option value="${z}">${z.replace(/_/g, " ")}</option>`).join("");
     $$(".tz-select").forEach((s) => (s.innerHTML = opts));
     $("#cityList").innerHTML = CITIES.map((c) => `<option value="${c[0]}">`).join("");
-    ["A", "B"].forEach((p) => sf["city" + p].addEventListener("change", () => {
-      const c = findCity(sf["city" + p].value);
-      if (c) sf["tz" + p].value = c[3];
-    }));
+    // Picking a known city fills in its time zone.
+    [[sf.city, sf.tz], [sf.pCity, sf.pTz], [$("#joinForm").city, $("#joinForm").tz]].forEach(([c, t]) =>
+      c.addEventListener("change", () => { const x = findCity(c.value); if (x) t.value = x[3]; }));
   })();
+  const FIELDS = { name: "pName", city: "pCity", tz: "pTz", wake: "pWake", sleep: "pSleep" };
   function fillSettings() {
     if (sf.contains(document.activeElement)) return; // don't clobber typing when a live update arrives
-    const s = data.settings;
-    Object.keys(s).forEach((k) => { if (sf[k] && k !== "u" && k !== "me") sf[k].value = s[k] || (k.startsWith("tz") ? localTZ : sf[k].value); });
-    sf.me.value = getMe();
-    sf.me.options[0].textContent = s.nameA || "Person 1";
-    sf.me.options[1].textContent = s.nameB || "Person 2";
+    const s = data.settings, mine = getMe() || "A", other = otherOf(mine), def = blank().settings;
+    PERSON_KEYS.forEach((k) => {
+      sf[k].value = s[k + mine] || (k === "tz" ? localTZ : def[k + mine]);
+      sf[FIELDS[k]].value = s[k + other] || (k === "tz" ? localTZ : def[k + other]);
+    });
+    sf.since.value = s.since || "";
+    if (db) {
+      const m = members.find((x) => x.id === slotIds()[other]);
+      $("#partnerInfo").innerHTML = m
+        ? `<strong>${esc(m.name)}</strong>${m.city ? " · " + esc(m.city) : ""}<br><span class="muted small">${esc((m.tz || "").replace(/_/g, " "))} · awake ${esc(m.wake || "08:00")}–${esc(m.sleep || "23:00")}</span>`
+        : `<span class="muted">Hasn't joined yet. Open <b>Share</b> on this page and invite them by email as an <b>Editor</b> — they'll be asked for their details when they open it.</span>`;
+    }
   }
-  sf.addEventListener("submit", (e) => {
+  sf.addEventListener("submit", async (e) => {
     e.preventDefault();
-    Object.keys(data.settings).forEach((k) => { if (sf[k] && k !== "u" && k !== "me") data.settings[k] = sf[k].value.trim(); });
-    setMe(sf.me.value);
-    renderAll(); loadWeather(); toast("Saved ♥");
-    putSettings();
+    const mine = getMe(); if (!mine) return;
+    const other = otherOf(mine), sinceBefore = data.settings.since;
+    PERSON_KEYS.forEach((k) => (data.settings[k + mine] = sf[k].value.trim()));
+    if (!db) PERSON_KEYS.forEach((k) => (data.settings[k + other] = sf[FIELDS[k]].value.trim()));
+    data.settings.since = sf.since.value;
+    data.settings.u = now();
+    save(); renderAll(); loadWeather(); toast("Saved ♥");
+    if (db) {
+      const m = members.find((x) => x.id === viewer.id) || {};
+      const body = { joined: m.joined || now() };
+      PERSON_KEYS.forEach((k) => (body[k] = data.settings[k + mine]));
+      Object.assign(m, body);
+      await writeDoc("members/" + viewer.id, body);
+      if (data.settings.since !== sinceBefore) await writeDoc("us/settings", { since: data.settings.since });
+    }
   });
 
   $("#exportBtn").addEventListener("click", () => {
@@ -853,7 +978,7 @@
       merge(inc);
       save(); renderAll();
       if (db) {
-        await writeDoc("us/settings", data.settings);
+        if (data.settings.since) await writeDoc("us/settings", { since: data.settings.since });
         for (const l of LISTS) for (const it of data[l]) await writeDoc(`${l}/${it.id}`, it);
         for (const id of Object.keys(data.deleted)) for (const l of LISTS) { try { await db.doc(`${l}/${id}`).delete(); } catch (_) { /* ignore */ } }
       }
@@ -887,7 +1012,10 @@
     if (db) {
       try {
         for (const l of LISTS) for (const it of [...data[l]]) await db.doc(`${l}/${it.id}`).delete();
-        for (const p of ["us/settings", "mood/A", "mood/B", "pings/A", "pings/B"]) await db.doc(p).delete();
+        const ids = members.map((m) => m.id);
+        for (const p of ["us/settings", ...ids.flatMap((id) => ["mood/" + id, "pings/" + id, "members/" + id])]) {
+          try { await db.doc(p).delete(); } catch (_) { /* only the page owner can remove the other person's details */ }
+        }
       } catch (e) { dbFail(e); }
     }
     try { localStorage.removeItem(KEY); } catch (_) { /* ignore */ }
@@ -898,13 +1026,13 @@
   function renderAll() {
     renderHeader(); fillSettings(); renderDaily(); renderClocks(); renderDistance(); renderCountdown();
     renderCallWindows(); renderStats(); renderMood(); renderThinking(); renderMoon(); renderUpcoming();
-    renderPlans(); renderNotes(); renderBucket(); renderMemories(); renderQotd();
+    renderPlans(); renderNotes(); renderBucket(); renderMemories(); renderQotd(); updateJoin();
   }
   renderAll();
   let initial = location.hash.slice(1);
   if (initial === "setup") initial = "settings";
   if (initial && $("#" + CSS.escape(initial) + ".tab-panel")) showTab(initial);
-  else if (!data.settings.nameA) { showTab("settings"); autoSettings = true; }
+  else if (!window.claude && !data.settings.nameA) showTab("settings");
 
   connectDb();
   setInterval(() => { renderClocks(); renderCountdown(); }, 1000);
