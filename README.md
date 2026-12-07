@@ -5,6 +5,13 @@ just open `index.html` in a browser (or host the folder on GitHub Pages / Netlif
 
 ## Features
 
+- **Note of the day** – one shared note at the top of the home page that either of you can write or edit each day, with earlier notes kept below.
+- **How we're doing** – each person's current feeling, local time and weather side by side, with the distance between you in the middle.
+- **Thinking of you button** – one tap sends floating hearts and a "thinking of you" alert to your partner's screen.
+- **Under the same moon** – tonight's moon phase and how long until the next full moon.
+- **The distance, for fun** – flight time, driving and walking days, share of the Earth's circumference and more.
+- **Weather** – live from Open-Meteo where the page is allowed to reach it (e.g. GitHub Pages); on the hosted claude.ai page, outside requests are blocked, so each of you taps your weather in the check-in.
+- **Works on phones** – single-column layout, scrollable tabs and large tap targets.
 - **Two clocks side by side** – see what time it is for each of you, whether it's morning or night, and who's probably asleep.
 - **Best times to talk** – set each person's waking hours and it finds when you're both awake, shown in both time zones.
 - **Countdown to the next visit** – a live timer plus a progress bar from your last visit; shows "Together now" during a visit.
@@ -25,8 +32,8 @@ storage. To use it together, open the artifact on claude.ai, choose **Share**, a
 partner by email as an **Editor** so they can add things too (people outside your
 organization who are only Viewers or Contributors can look but not save).
 
-Database layout: `plans/<id>`, `notes/<id>`, `bucket/<id>`, `memories/<id>`, `us/settings`,
-`mood/A`, `mood/B`. Which person a device belongs to is remembered on that device only.
+Database layout: `plans/<id>`, `notes/<id>`, `bucket/<id>`, `memories/<id>`, `daily/<YYYY-MM-DD>`,
+`us/settings`, `mood/A`, `mood/B`, `pings/A`, `pings/B`. Which person a device belongs to is remembered on that device only.
 
 The first time a browser connects to the shared database, anything it already had saved
 locally is moved up automatically (only if the database is still empty).

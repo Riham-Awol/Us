@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#fff8f5" />
   <title>Us — Together, Apart</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -32,19 +33,59 @@
         <p id="heroSub" class="muted">Set your names and cities in Settings to get started.</p>
       </div>
 
-      <div class="grid">
-        <div class="card clocks">
-          <h2>Right now</h2>
-          <div class="clock-row">
-            <div class="clock" id="clockA">
-              <div class="who"></div><div class="time"></div><div class="meta"></div>
-            </div>
-            <div class="clock-divider">♥</div>
-            <div class="clock" id="clockB">
-              <div class="who"></div><div class="time"></div><div class="meta"></div>
-            </div>
+      <!-- Note of the day: one shared note, rewritten every day -->
+      <div class="card daily" id="daily">
+        <div class="daily-head">
+          <h2>Note of the day</h2>
+          <span id="dailyDate" class="muted small"></span>
+        </div>
+        <blockquote id="dailyText" class="daily-text"></blockquote>
+        <div id="dailyBy" class="muted small"></div>
+        <form id="dailyForm" class="daily-form" hidden>
+          <textarea name="text" rows="3" maxlength="500" placeholder="Write today's note — a thought, a plan, a little love…"></textarea>
+          <div class="form-row">
+            <span class="muted small" id="dailyCount">0 / 500</span>
+            <span class="grow"></span>
+            <button type="button" class="ghost" id="dailyCancel">Cancel</button>
+            <button type="submit" class="primary">Save note</button>
           </div>
-          <p class="muted small" id="tzDiff"></p>
+        </form>
+        <div class="form-row daily-actions">
+          <button type="button" class="primary" id="dailyEdit">Write today's note</button>
+          <details class="daily-history"><summary>Earlier notes</summary><ul id="dailyHistory" class="list"></ul></details>
+        </div>
+      </div>
+
+      <!-- The two of you, side by side -->
+      <div class="card us-strip">
+        <div class="person" id="clockA">
+          <div class="who"></div>
+          <div class="feel"><span class="feel-emoji"></span><span class="feel-word"></span></div>
+          <div class="time"></div>
+          <div class="meta"></div>
+          <div class="wx"></div>
+        </div>
+        <div class="between">
+          <div class="dist-big" id="distBig">— km</div>
+          <div class="muted small" id="distSub">apart</div>
+          <div class="line"><span class="plane">✈</span></div>
+          <div class="muted small" id="tzDiff"></div>
+        </div>
+        <div class="person" id="clockB">
+          <div class="who"></div>
+          <div class="feel"><span class="feel-emoji"></span><span class="feel-word"></span></div>
+          <div class="time"></div>
+          <div class="meta"></div>
+          <div class="wx"></div>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card thinking">
+          <h2>Thinking of you</h2>
+          <p class="muted small">Tap whenever they cross your mind — they'll see it right away.</p>
+          <button id="thinkBtn" class="think-btn" type="button" aria-label="Send a thought">💭 <span>I'm thinking of you</span></button>
+          <div id="thinkStats" class="muted small"></div>
         </div>
 
         <div class="card countdown">
@@ -52,6 +93,27 @@
           <div id="countdownBig" class="big">—</div>
           <p id="countdownLabel" class="muted"></p>
           <div class="progress"><div id="countdownBar"></div></div>
+        </div>
+
+        <div class="card mood">
+          <h2>Today's check-in</h2>
+          <p class="muted small">How are you feeling, and what's the weather like where you are?</p>
+          <div class="mood-people">
+            <div class="mood-person" data-person="A">
+              <div class="who"></div>
+              <div class="mood-picker"></div>
+              <div class="wx-picker"></div>
+              <input type="text" class="mood-note" placeholder="Add a note…" maxlength="120" />
+              <div class="mood-updated muted small"></div>
+            </div>
+            <div class="mood-person" data-person="B">
+              <div class="who"></div>
+              <div class="mood-picker"></div>
+              <div class="wx-picker"></div>
+              <input type="text" class="mood-note" placeholder="Add a note…" maxlength="120" />
+              <div class="mood-updated muted small"></div>
+            </div>
+          </div>
         </div>
 
         <div class="card">
@@ -64,28 +126,21 @@
         <div class="card stats">
           <h2>Our numbers</h2>
           <div class="stat"><span id="statDays">—</span><label>days together</label></div>
-          <div class="stat"><span id="statDistance">—</span><label>apart</label></div>
-          <div class="stat"><span id="statVisits">0</span><label>visits planned</label></div>
           <div class="stat"><span id="statAnniv">—</span><label>to our anniversary</label></div>
+          <div class="stat"><span id="statVisits">0</span><label>visits planned</label></div>
+          <div class="stat"><span id="statThoughts">0</span><label>thoughts sent</label></div>
         </div>
 
-        <div class="card mood">
-          <h2>Today's check-in</h2>
-          <p class="muted small">How are you feeling? Leave a quick status for your person.</p>
-          <div class="mood-people">
-            <div class="mood-person" data-person="A">
-              <div class="who"></div>
-              <div class="mood-picker"></div>
-              <input type="text" class="mood-note" placeholder="Add a note…" maxlength="120" />
-              <div class="mood-updated muted small"></div>
-            </div>
-            <div class="mood-person" data-person="B">
-              <div class="who"></div>
-              <div class="mood-picker"></div>
-              <input type="text" class="mood-note" placeholder="Add a note…" maxlength="120" />
-              <div class="mood-updated muted small"></div>
-            </div>
-          </div>
+        <div class="card sky">
+          <h2>Under the same moon</h2>
+          <div class="moon" id="moonEmoji">🌕</div>
+          <div id="moonName" class="moon-name"></div>
+          <p id="moonSub" class="muted small"></p>
+        </div>
+
+        <div class="card">
+          <h2>The distance, for fun</h2>
+          <ul id="distFacts" class="list facts"></ul>
         </div>
 
         <div class="card">
@@ -254,6 +309,7 @@
       </div>
     </div>
   </div>
+  <div id="hearts" class="hearts" aria-hidden="true"></div>
   <div id="toast" class="toast"></div>
   <script src="app.js"></script>
 </body>

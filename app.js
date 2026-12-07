@@ -12,8 +12,9 @@
       nameB: "", cityB: "", tzB: "", wakeB: "08:00", sleepB: "23:00",
       since: "", me: "A", u: 0,
     },
-    plans: [], notes: [], bucket: [], memories: [],
+    plans: [], notes: [], bucket: [], memories: [], daily: [],
     mood: { A: null, B: null },
+    pings: { A: null, B: null },
     deleted: {},
   });
 
@@ -21,7 +22,7 @@
   function load() {
     try {
       const raw = JSON.parse(localStorage.getItem(KEY));
-      if (raw) return Object.assign(blank(), raw, { settings: Object.assign(blank().settings, raw.settings) });
+      if (raw) return Object.assign(blank(), raw, { settings: Object.assign(blank().settings, raw.settings), pings: Object.assign(blank().pings, raw.pings) });
     } catch (_) { /* ignore */ }
     return blank();
   }
@@ -41,8 +42,9 @@
   // ---------- Shared database ----------
   // When hosted with the db capability, every item lives in the shared
   // database so both partners see changes live: plans/<id>, notes/<id>,
-  // bucket/<id>, memories/<id>, us/settings, mood/A and mood/B.
-  const LISTS = ["plans", "notes", "bucket", "memories"];
+  // bucket/<id>, memories/<id>, daily/<YYYY-MM-DD>, us/settings,
+  // mood/A, mood/B, pings/A and pings/B.
+  const LISTS = ["plans", "notes", "bucket", "memories", "daily"];
   let db = null, assets = null, dbReadOnly = false, autoSettings = false;
   const plain = (o) => JSON.parse(JSON.stringify(o));
 
@@ -109,6 +111,7 @@
         if (data.settings.nameA) await writeDoc("us/settings", data.settings);
         for (const l of LISTS) for (const it of data[l]) await writeDoc(`${l}/${it.id}`, it);
         for (const p of ["A", "B"]) if (data.mood[p]) await writeDoc("mood/" + p, data.mood[p]);
+        for (const p of ["A", "B"]) if (data.pings[p]) await writeDoc("pings/" + p, data.pings[p]);
         toast("Moved your saved data to the shared database ☁️");
       }
     } catch (_) { /* subscriptions below report problems */ }
@@ -117,7 +120,7 @@
     const live = (meta) => { if (!meta.fromCache) { clearTimeout(timer); setSync("ok"); } };
     const onErr = (e) => { clearTimeout(timer); if (e && e.code !== "revoked") dbFail(e); else setSync("slow"); };
 
-    LISTS.forEach((l) => db.collection(l).onSnapshot((snap) => {
+    LISTS.forEach((l) => (l === "daily" ? db.collection(l).orderBy("date", "desc").limit(30) : db.collection(l)).onSnapshot((snap) => {
       data[l] = snap.docs.map((d) => Object.assign({}, d.data(), { id: d.id }));
       live(snap.metadata); save(); renderAll();
     }, onErr));
@@ -129,9 +132,22 @@
     }, onErr);
     ["A", "B"].forEach((p) => db.doc("mood/" + p).onSnapshot((d) => {
       data.mood[p] = d.exists ? d.data() : null;
-      live(d.metadata); save(); renderMood();
+      live(d.metadata); save(); renderMood(); renderClocks();
+    }, onErr));
+    ["A", "B"].forEach((p) => db.doc("pings/" + p).onSnapshot((d) => {
+      const prev = data.pings[p], remote = d.exists ? d.data() : null;
+      // Keep my own taps that haven't finished saving yet.
+      if (p === getMe() && prev && (!remote || (prev.count || 0) > (remote.count || 0))) return;
+      data.pings[p] = remote;
+      // Partner just tapped "thinking of you": celebrate on this screen.
+      if (p !== getMe() && seenPings[p] !== undefined && data.pings[p] && data.pings[p].last > (seenPings[p] || 0)) {
+        hearts(); toast(`${nameOf(p)} is thinking of you 💭`);
+      }
+      seenPings[p] = data.pings[p] ? data.pings[p].last : 0;
+      if (prev !== data.pings[p]) { live(d.metadata); save(); renderThinking(); renderStats(); }
     }, onErr));
   }
+  const seenPings = {};
 
   // Page-made confirm dialog (browser confirm() is blocked on hosted pages).
   function ask(message, yes = "OK") {
@@ -263,19 +279,76 @@
     document.title = a && b ? `${a} & ${b} — Us` : "Us — Together, Apart";
   }
 
+  const MOODS = [["😊", "happy"], ["🥰", "in love"], ["🥺", "missing you"], ["🥳", "excited"], ["🫶", "grateful"],
+    ["😴", "sleepy"], ["😔", "sad"], ["😰", "stressed"], ["😤", "frustrated"], ["🤒", "unwell"]];
+  const WX_OPTS = [["☀️", "sunny"], ["⛅", "partly cloudy"], ["☁️", "cloudy"], ["🌧️", "rainy"], ["⛈️", "stormy"],
+    ["❄️", "snowy"], ["🌫️", "foggy"], ["🌬️", "windy"], ["🥵", "hot"], ["🥶", "freezing"]];
+  const moodWord = (e) => (MOODS.find((m) => m[0] === e) || [])[1] || "";
+  const wxWord = (e) => (WX_OPTS.find((m) => m[0] === e) || [])[1] || "";
+
+  function relTime(t) {
+    const m = Math.round((now() - t) / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m} min ago`;
+    const h = Math.round(m / 60);
+    if (h < 24) return `${h} h ago`;
+    const d = Math.round(h / 24);
+    return d === 1 ? "yesterday" : `${d} days ago`;
+  }
+
   function renderClocks() {
     const d = new Date();
     ["A", "B"].forEach((p) => {
       const el = $("#clock" + p), tz = tzOf(p);
-      const m = minutesIn(tz, d), parts = partsIn(tz, d);
-      $(".who", el).textContent = nameOf(p);
+      const m = minutesIn(tz, d), parts = partsIn(tz, d), mood = data.mood[p];
+      $(".who", el).textContent = nameOf(p) + (data.settings["city" + p] ? ` · ${data.settings["city" + p]}` : "");
+      const feel = $(".feel", el);
+      if (mood && mood.emoji) {
+        feel.innerHTML = `<span class="feel-emoji">${esc(mood.emoji)}</span><span class="feel-word">feeling ${esc(moodWord(mood.emoji) || "…")}</span>` +
+          (mood.note ? `<span class="feel-note">“${esc(mood.note)}”</span>` : "") +
+          (mood.at ? `<span class="feel-when">${relTime(mood.at)}</span>` : "");
+      } else feel.innerHTML = `<span class="feel-emoji">·</span><span class="feel-word muted">no check-in yet</span>`;
       $(".time", el).textContent = timeIn(tz, d);
       $(".meta", el).textContent = `${parts.weekday} ${parts.month} ${parts.day} · ${dayPeriod(m)}${isAwake(p, d) ? "" : " · 😴 probably asleep"}`;
+      $(".wx", el).innerHTML = weatherHtml(p);
     });
     const diff = (offsetMinutes(tzOf("B"), d) - offsetMinutes(tzOf("A"), d)) / 60;
     $("#tzDiff").textContent = diff === 0
-      ? "You're in the same time zone 🎉"
-      : `${nameOf("B")} is ${Math.abs(diff)} hour${Math.abs(diff) === 1 ? "" : "s"} ${diff > 0 ? "ahead of" : "behind"} ${nameOf("A")}.`;
+      ? "Same time zone 🎉"
+      : `${nameOf("B")} is ${Math.abs(diff)} h ${diff > 0 ? "ahead" : "behind"}`;
+  }
+
+  // ---------- Weather ----------
+  // Live weather from Open-Meteo (free, no key) where the page may reach it;
+  // hosted claude.ai pages block outside requests, so there each of you can
+  // tap your weather in the check-in instead.
+  const WMO = (c, day) => c === 0 ? [day ? "☀️" : "🌙", "clear"] : c <= 2 ? [day ? "🌤️" : "☁️", "mostly clear"] : c === 3 ? ["☁️", "cloudy"]
+    : c <= 48 ? ["🌫️", "foggy"] : c <= 57 ? ["🌦️", "drizzle"] : c <= 67 ? ["🌧️", "rain"] : c <= 77 ? ["❄️", "snow"]
+    : c <= 82 ? ["🌦️", "showers"] : c <= 86 ? ["🌨️", "snow showers"] : ["⛈️", "thunderstorms"];
+  const wx = { A: null, B: null }; let wxBlocked = false;
+  async function loadWeather() {
+    if (wxBlocked) return;
+    for (const p of ["A", "B"]) {
+      const c = findCity(data.settings["city" + p]);
+      if (!c) { wx[p] = null; continue; }
+      if (wx[p] && wx[p].city === c[0] && now() - wx[p].at < 30 * 60000) continue;
+      try {
+        const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${c[1]}&longitude=${c[2]}&current=temperature_2m,weather_code,is_day&timezone=auto`);
+        if (!r.ok) throw new Error(r.status);
+        const j = await r.json(), cur = j.current;
+        wx[p] = { city: c[0], at: now(), t: Math.round(cur.temperature_2m), code: cur.weather_code, day: cur.is_day === 1 };
+      } catch (_) { wxBlocked = true; break; }
+    }
+    renderClocks();
+  }
+  function weatherHtml(p) {
+    const w = wx[p], mood = data.mood[p];
+    if (w) {
+      const [icon, word] = WMO(w.code, w.day);
+      return `${icon} ${w.t}°C / ${Math.round(w.t * 9 / 5 + 32)}°F · ${word}`;
+    }
+    if (mood && mood.weather) return `${esc(mood.weather)} ${esc(wxWord(mood.weather))} <span class="muted">(shared in check-in)</span>`;
+    return `<span class="muted">Weather: tap it in today's check-in</span>`;
   }
 
   function visits() {
@@ -346,39 +419,149 @@
       const left = Math.round((next - today) / 864e5);
       $("#statAnniv").textContent = left === 0 ? "Today! 🎉" : `${left} days`;
     } else { $("#statDays").textContent = "—"; $("#statAnniv").textContent = "—"; }
-
-    const a = findCity(s.cityA), b = findCity(s.cityB);
-    if (a && b) {
-      const km = distanceKm(a, b);
-      $("#statDistance").textContent = `${Math.round(km).toLocaleString()} km`;
-      $("#statDistance").title = `${Math.round(km * 0.621371).toLocaleString()} miles`;
-    } else $("#statDistance").textContent = "—";
-
     $("#statVisits").textContent = visits().filter((v) => v.start > now()).length;
+    $("#statThoughts").textContent = ((data.pings.A?.count || 0) + (data.pings.B?.count || 0)).toLocaleString();
   }
 
-  const MOODS = ["😊", "🥰", "😴", "😔", "😤", "🤒", "🥳", "😰", "🫶"];
+  function renderDistance() {
+    const s = data.settings, a = findCity(s.cityA), b = findCity(s.cityB), ul = $("#distFacts");
+    if (!a || !b) {
+      $("#distBig").textContent = "— km";
+      $("#distSub").textContent = "apart · pick both cities in Settings";
+      ul.innerHTML = `<li class="empty">Choose your cities from the list in Settings to see how far apart you are.</li>`;
+      return;
+    }
+    const km = distanceKm(a, b), mi = km * 0.621371, n = (x) => Math.round(x).toLocaleString();
+    if (km < 1) { $("#distBig").textContent = "0 km"; $("#distSub").textContent = "same city! 🎉"; ul.innerHTML = `<li class="empty">You're in the same place — go hug!</li>`; return; }
+    $("#distBig").textContent = `${n(km)} km`;
+    $("#distSub").textContent = `${n(mi)} miles apart`;
+    const facts = [
+      ["✈️", `About <b>${(km / 800 + 0.5).toFixed(1)} hours</b> by plane, non-stop`],
+      ["🚗", `<b>${(km / 100 / 24).toFixed(1)} days</b> of non-stop driving at 100 km/h — if there were a road`],
+      ["🚶", `<b>${n(km / 5 / 24)} days</b> of walking without a break`],
+      ["🌍", `<b>${((km / 40075) * 100).toFixed(1)}%</b> of the way around the Earth`],
+      ["⚡", `Your messages cover it in <b>${((km / 299792) * 1000).toFixed(1)} ms</b> at the speed of light`],
+      ["💌", `A paper-plane letter at 30 km/h would take <b>${n(km / 30 / 24)} days</b>`],
+    ];
+    ul.innerHTML = facts.map(([i, t]) => `<li><span>${i}</span><span class="grow">${t}</span></li>`).join("");
+  }
+
+  // ---------- Moon ----------
+  function renderMoon() {
+    const syn = 29.530588853, phase = (((now() - Date.UTC(2000, 0, 6, 18, 14)) / 864e5 / syn) % 1 + 1) % 1;
+    const names = [["🌑", "New moon"], ["🌒", "Waxing crescent"], ["🌓", "First quarter"], ["🌔", "Waxing gibbous"],
+      ["🌕", "Full moon"], ["🌖", "Waning gibbous"], ["🌗", "Last quarter"], ["🌘", "Waning crescent"]];
+    const [e, name] = names[Math.round(phase * 8) % 8];
+    const lit = Math.round(((1 - Math.cos(2 * Math.PI * phase)) / 2) * 100);
+    const toFull = Math.round((((0.5 - phase) % 1 + 1) % 1) * syn);
+    $("#moonEmoji").textContent = e;
+    $("#moonName").textContent = `${name} · ${lit}% lit`;
+    $("#moonSub").textContent = toFull === 0
+      ? "It's a full moon — look up tonight and you're looking at the same thing 🌕"
+      : `Next full moon in ${toFull} day${toFull === 1 ? "" : "s"}. However far apart, it's the same moon — look up and wave.`;
+  }
+
+  // ---------- Note of the day ----------
+  const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const prettyDay = (k) => new Date(k + "T00:00").toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  const df = $("#dailyForm");
+  function renderDaily() {
+    const today = dayKey(), list = [...data.daily].filter((x) => x && x.date && x.text).sort((a, b) => b.date.localeCompare(a.date));
+    const cur = list.find((x) => x.date === today), shown = cur || list[0];
+    const text = $("#dailyText");
+    $("#daily").classList.toggle("stale", !cur);
+    $("#dailyDate").textContent = prettyDay(today);
+    if (shown) {
+      text.textContent = shown.text;
+      $("#dailyBy").textContent = cur
+        ? `— ${nameOf(shown.by)}${shown.at ? ", " + relTime(shown.at) : ""}`
+        : `From ${prettyDay(shown.date)} — nobody has written today's note yet.`;
+    } else {
+      text.textContent = "No note yet. Write the first one — a good-morning, a plan for tonight, or just “I love you”.";
+      $("#dailyBy").textContent = "";
+    }
+    $("#dailyEdit").textContent = cur ? "Edit today's note" : "Write today's note";
+    const hist = list.filter((x) => x !== shown).slice(0, 14);
+    $(".daily-history").hidden = !hist.length;
+    $("#dailyHistory").innerHTML = hist.map((x) => `<li><div class="grow"><div class="sub">${esc(prettyDay(x.date))} · ${esc(nameOf(x.by))}</div>${esc(x.text)}</div></li>`).join("");
+  }
+  $("#dailyEdit").addEventListener("click", () => {
+    const cur = data.daily.find((x) => x.date === dayKey());
+    df.text.value = cur ? cur.text : "";
+    $("#dailyCount").textContent = `${df.text.value.length} / 500`;
+    df.hidden = false; $("#dailyEdit").hidden = true; df.text.focus();
+  });
+  df.text.addEventListener("input", () => ($("#dailyCount").textContent = `${df.text.value.length} / 500`));
+  $("#dailyCancel").addEventListener("click", () => { df.hidden = true; $("#dailyEdit").hidden = false; });
+  df.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = df.text.value.trim();
+    if (!text) { toast("Write something first ✍️"); return; }
+    const key = dayKey();
+    let item = data.daily.find((x) => x.date === key);
+    if (item) { item = Object.assign({}, item, { text, by: getMe(), at: now() }); data.daily = data.daily.map((x) => (x.date === key ? item : x)); }
+    else { item = { id: key, date: key, text, by: getMe(), at: now() }; data.daily.push(item); }
+    df.hidden = true; $("#dailyEdit").hidden = false;
+    renderDaily(); toast("Today's note saved 📝");
+    putItem("daily", item);
+  });
+
+  // ---------- Thinking of you ----------
+  let pingTimer = null;
+  $("#thinkBtn").addEventListener("click", () => {
+    const me = getMe(), cur = data.pings[me] || { count: 0 };
+    data.pings[me] = { count: (cur.count || 0) + 1, last: now() };
+    seenPings[me] = data.pings[me].last;
+    hearts(); renderThinking(); renderStats();
+    // Gather quick taps into one save.
+    clearTimeout(pingTimer);
+    pingTimer = setTimeout(() => { save(); writeDoc("pings/" + me, data.pings[me]); }, 700);
+  });
+  function renderThinking() {
+    const me = getMe(), other = me === "A" ? "B" : "A", mine = data.pings[me], theirs = data.pings[other];
+    $("#thinkBtn span").textContent = `I'm thinking of you, ${nameOf(other)}`;
+    const parts = [];
+    if (theirs && theirs.last) parts.push(`<b>${esc(nameOf(other))}</b> last thought of you ${relTime(theirs.last)}`);
+    parts.push(`You've sent ${mine?.count || 0} · ${esc(nameOf(other))} has sent ${theirs?.count || 0}`);
+    $("#thinkStats").innerHTML = parts.join("<br>");
+  }
+  function hearts() {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const box = $("#hearts");
+    for (let i = 0; i < 14; i++) {
+      const h = document.createElement("span");
+      h.textContent = ["💗", "💖", "💕", "♥"][i % 4];
+      h.style.left = Math.random() * 96 + "vw";
+      h.style.animationDelay = Math.random() * 0.6 + "s";
+      h.style.fontSize = 16 + Math.random() * 22 + "px";
+      box.appendChild(h);
+      setTimeout(() => h.remove(), 3200);
+    }
+  }
+
   function renderMood() {
     $$(".mood-person").forEach((el) => {
       const p = el.dataset.person, m = data.mood[p];
       $(".who", el).textContent = nameOf(p) + (getMe() === p ? " (you)" : "");
-      $(".mood-picker", el).innerHTML = MOODS.map((e) => `<button type="button" class="${m && m.emoji === e ? "active" : ""}" data-emoji="${e}">${e}</button>`).join("");
+      $(".mood-picker", el).innerHTML = MOODS.map(([e, w]) => `<button type="button" class="${m && m.emoji === e ? "active" : ""}" data-emoji="${e}" title="${w}" aria-label="${w}">${e}</button>`).join("");
+      $(".wx-picker", el).innerHTML = `<span class="muted small">Weather:</span>` + WX_OPTS.map(([e, w]) => `<button type="button" class="${m && m.weather === e ? "active" : ""}" data-wx="${e}" title="${w}" aria-label="${w}">${e}</button>`).join("");
       const note = $(".mood-note", el);
       if (document.activeElement !== note) note.value = m?.note || "";
       $(".mood-updated", el).textContent = m?.at ? `Updated ${new Date(m.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
     });
   }
   $(".mood-people").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-emoji]"); if (!btn) return;
-    const p = btn.closest(".mood-person").dataset.person;
-    data.mood[p] = { ...(data.mood[p] || {}), emoji: btn.dataset.emoji, at: now() };
-    renderMood(); putMood(p);
+    const btn = e.target.closest("[data-emoji],[data-wx]"); if (!btn) return;
+    const p = btn.closest(".mood-person").dataset.person, cur = data.mood[p] || {};
+    if (btn.dataset.emoji) data.mood[p] = { ...cur, emoji: btn.dataset.emoji, at: now() };
+    else data.mood[p] = { ...cur, weather: cur.weather === btn.dataset.wx ? "" : btn.dataset.wx, at: now() };
+    renderMood(); renderClocks(); putMood(p);
   });
   $(".mood-people").addEventListener("change", (e) => {
     if (!e.target.classList.contains("mood-note")) return;
     const p = e.target.closest(".mood-person").dataset.person;
     data.mood[p] = { ...(data.mood[p] || {}), note: e.target.value.trim(), at: now() };
-    renderMood(); putMood(p);
+    renderMood(); renderClocks(); putMood(p);
   });
 
   const TYPE_ICON = { visit: "✈️", call: "📞", date: "🍿", other: "📌" };
@@ -651,7 +834,7 @@
     e.preventDefault();
     Object.keys(data.settings).forEach((k) => { if (sf[k] && k !== "u" && k !== "me") data.settings[k] = sf[k].value.trim(); });
     setMe(sf.me.value);
-    renderAll(); toast("Saved ♥");
+    renderAll(); loadWeather(); toast("Saved ♥");
     putSettings();
   });
 
@@ -687,6 +870,7 @@
       data[k] = [...map.values()].filter((x) => !data.deleted[x.id]);
     });
     ["A", "B"].forEach((p) => { const a = data.mood[p], b = inc.mood?.[p]; if (b && (!a || (b.at || 0) > (a.at || 0))) data.mood[p] = b; });
+    ["A", "B"].forEach((p) => { const a = data.pings[p], b = inc.pings?.[p]; if (b && (!a || (b.count || 0) > (a.count || 0))) data.pings[p] = b; });
     if (inc.settings && (inc.settings.u || 0) > (data.settings.u || 0)) {
       data.settings = Object.assign(blank().settings, inc.settings);
     }
@@ -703,7 +887,7 @@
     if (db) {
       try {
         for (const l of LISTS) for (const it of [...data[l]]) await db.doc(`${l}/${it.id}`).delete();
-        for (const p of ["us/settings", "mood/A", "mood/B"]) await db.doc(p).delete();
+        for (const p of ["us/settings", "mood/A", "mood/B", "pings/A", "pings/B"]) await db.doc(p).delete();
       } catch (e) { dbFail(e); }
     }
     try { localStorage.removeItem(KEY); } catch (_) { /* ignore */ }
@@ -712,9 +896,9 @@
 
   // ---------- Boot ----------
   function renderAll() {
-    renderHeader(); fillSettings(); renderClocks(); renderCountdown(); renderCallWindows();
-    renderStats(); renderMood(); renderUpcoming(); renderPlans(); renderNotes(); renderBucket();
-    renderMemories(); renderQotd();
+    renderHeader(); fillSettings(); renderDaily(); renderClocks(); renderDistance(); renderCountdown();
+    renderCallWindows(); renderStats(); renderMood(); renderThinking(); renderMoon(); renderUpcoming();
+    renderPlans(); renderNotes(); renderBucket(); renderMemories(); renderQotd();
   }
   renderAll();
   let initial = location.hash.slice(1);
@@ -724,5 +908,7 @@
 
   connectDb();
   setInterval(() => { renderClocks(); renderCountdown(); }, 1000);
-  setInterval(() => { renderCallWindows(); renderStats(); renderUpcoming(); }, 60000);
+  setInterval(() => { renderCallWindows(); renderStats(); renderUpcoming(); renderDaily(); renderThinking(); renderMoon(); }, 60000);
+  loadWeather();
+  setInterval(loadWeather, 15 * 60000);
 })();
